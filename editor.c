@@ -189,7 +189,7 @@ static int g_readonly; /* file opened read-only (not an asm source) */
 static int g_crlf;     /* 0 = LF line endings, 1 = CRLF (write \r\n) */
 /* One-line transient message shown in the status bar (e.g. the first assemble
    error after a jump); "" when none.  Dismissed on the next keypress. */
-static char g_diag_status[224] = "";
+static char g_diag_status[512] = "";
 
 /* The program being edited: the file that was opened, every file it
    includes, and their labels (see project.h).  It follows the open file -
@@ -216,8 +216,11 @@ static int g_root_is_built;
    position within g_diag_nav (-1 when none).  They belong to the program, so
    moving between its files keeps them; an edit drops only the edited file's
    (see diag_file_edited), so navigation can never jump to a line the
-   diagnostics no longer describe. */
-static AsmDiag g_diags[ASMDIAG_MAX];
+   diagnostics no longer describe.
+
+   The batch is 150 KB, so it is allocated only from a build that reported
+   something until the next reset: g_diags is NULL whenever g_ndiags is 0. */
+static AsmDiag *g_diags = NULL;
 static int g_ndiags = 0;
 static int g_diag_nav[ASMDIAG_MAX];
 static int g_diag_nav_count = 0;
@@ -233,6 +236,8 @@ static int g_diag_total = 0;
 static int g_diag_edit_done = 0;
 
 static void diag_nav_reset(void) {
+  free(g_diags);
+  g_diags = NULL;
   g_ndiags = 0;
   g_diag_nav_count = 0;
   g_diag_cur = -1;
@@ -3208,9 +3213,20 @@ static void diag_jump_to_nav(int nav_pos, int may_open) {
 static int editor_load_diagnostics(AsmReport *rep) {
   diag_nav_reset();
 
+  g_diags = malloc(ASMDIAG_MAX * sizeof(*g_diags));
+  if (!g_diags) {
+    /* No memory to keep the batch: the report is still read for how the build
+       went, so a failed one is not taken for a success, but there is nothing
+       to navigate. */
+    static AsmDiag unkept;
+    return asmdiag_parse_report(NASMLINK_DIAG_FILE, rep, &unkept, 1);
+  }
+
   int n = asmdiag_parse_report(NASMLINK_DIAG_FILE, rep, g_diags, ASMDIAG_MAX);
-  if (n <= 0)
+  if (n <= 0) {
+    diag_nav_reset();
     return n;
+  }
   g_ndiags = n;
   if (rep->version >= 2)
     g_diag_total = rep->errors + rep->warnings;
@@ -3466,17 +3482,24 @@ static void editor_diag_detail(void) {
  * `actionable` flags express.
  * ================================================================ */
 /* Wide enough for a full diagnostic message (AsmDiag carries up to 192 chars)
-   plus the severity and location prefix, so scrolling sideways reveals the
-   whole text rather than running into a truncation of our own making. */
-#define DIAG_ROW_LEN 240
+   plus the severity and the longest location prefix, so scrolling sideways
+   reveals the whole text rather than running into a truncation of our own
+   making.  The rows live only while the panel is open. */
+#define DIAG_ROW_LEN 344
 
-static char g_diag_rows[ASMDIAG_MAX][DIAG_ROW_LEN];
 static const char *g_diag_row_ptrs[ASMDIAG_MAX];
 static char g_diag_actionable[ASMDIAG_MAX];
 
 static void editor_diag_panel(void) {
   if (g_diag_nav_count == 0) {
     snprintf(g_diag_status, sizeof(g_diag_status), " No diagnostics to list");
+    return;
+  }
+
+  char(*rows)[DIAG_ROW_LEN] = malloc((size_t)g_diag_nav_count * sizeof(*rows));
+  if (!rows) {
+    snprintf(g_diag_status, sizeof(g_diag_status),
+             " Not enough memory to list the diagnostics");
     return;
   }
 
@@ -3489,21 +3512,21 @@ static void editor_diag_panel(void) {
     AsmDiagPlace place = asmdiag_locate(d, g_filepath, &line, &col);
 
     if (place == ASMDIAG_AT_LINE)
-      snprintf(g_diag_rows[i], DIAG_ROW_LEN, "%c  Ln %-5d %s", sev, d->line,
+      snprintf(rows[i], DIAG_ROW_LEN, "%c  Ln %-5d %s", sev, d->line,
                d->message);
     else {
       /* Name the file, since the line number alone would be misleading. */
       char name[128];
       diag_file_name(d->file, name, sizeof(name));
       if (d->line >= 1)
-        snprintf(g_diag_rows[i], DIAG_ROW_LEN, "%c  %s:%d  %s", sev, name,
+        snprintf(rows[i], DIAG_ROW_LEN, "%c  %s:%d  %s", sev, name,
                  d->line, d->message);
       else
-        snprintf(g_diag_rows[i], DIAG_ROW_LEN, "%c  %s  %s", sev, name,
+        snprintf(rows[i], DIAG_ROW_LEN, "%c  %s  %s", sev, name,
                  d->message);
     }
 
-    g_diag_row_ptrs[i] = g_diag_rows[i];
+    g_diag_row_ptrs[i] = rows[i];
     /* Enter can go to its line, or to the INCLUDE that brought it in. */
     g_diag_actionable[i] =
         (char)(place != ASMDIAG_NOWHERE ||
@@ -3524,6 +3547,7 @@ static void editor_diag_panel(void) {
   int sel = list_pick(title, g_diag_row_ptrs, g_diag_actionable,
                       g_diag_nav_count, g_diag_cur,
                       "Enter:go  <>:scroll  Esc:close");
+  free(rows);
   if (sel < 0)
     return;
 
@@ -3573,8 +3597,13 @@ static void editor_report_build(AsmBuildOutcome outcome, int status) {
     snprintf(g_diag_status, sizeof(g_diag_status),
              " No report from nasm (error navigation needs 1.2+)");
     break;
-  case ASMBUILD_OK:
   case ASMBUILD_ERRORS:
+    /* jumped to already - unless there was no memory to keep them */
+    if (g_diag_nav_count == 0)
+      snprintf(g_diag_status, sizeof(g_diag_status),
+               " Assembly failed; not enough memory to list its errors");
+    break;
+  case ASMBUILD_OK:
     break;
   }
 }

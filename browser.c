@@ -38,7 +38,9 @@ typedef struct {
   int is_dir;
 } BrEntry;
 
-static BrEntry br_entries[BR_MAX_ENTRIES];
+/* The folder being shown.  Allocated while the browser is open (see br_run):
+   it is 130 KB the editor has better uses for. */
+static BrEntry *br_entries = NULL;
 static int br_nentries;
 
 static int endswith_ci(const char *s, const char *suffix) {
@@ -211,8 +213,31 @@ static void br_draw(const char *cwd, int sel, int scroll, int pick_dir,
   gfx_flip();
 }
 
+static int br_browse(const char *start, int pick_dir, int filter_asm,
+                     char *out, int outsz);
+
 static int br_run(const char *start, int pick_dir, int filter_asm, char *out,
                   int outsz) {
+  br_entries = malloc(BR_MAX_ENTRIES * sizeof(BrEntry));
+  br_nentries = 0;
+
+  if (!br_entries) {
+    static const char *body[] = {"Not enough memory to list files."};
+    gfx_window_alert("Files", body, 1, "OK");
+    return 0;
+  }
+
+  int picked = br_browse(start, pick_dir, filter_asm, out, outsz);
+
+  free(br_entries);
+  br_entries = NULL;
+  br_nentries = 0;
+
+  return picked;
+}
+
+static int br_browse(const char *start, int pick_dir, int filter_asm,
+                     char *out, int outsz) {
   char cwd[512];
   strncpy(cwd, start && start[0] ? start : "/documents", sizeof(cwd) - 1);
   cwd[sizeof(cwd) - 1] = '\0';

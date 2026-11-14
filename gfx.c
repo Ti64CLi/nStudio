@@ -1197,6 +1197,8 @@ static void lbl_draw(GfxWindow *win, GfxWidget *w, int x, int y, int foc) {
 }
 GfxWidget *widget_create_label(int x, int y, int w, int h, const char *text) {
   GfxWidget *wg = calloc(1, sizeof(GfxWidget));
+  if (!wg)
+    return NULL;
   wg->x = x;
   wg->y = y;
   wg->w = w;
@@ -1227,6 +1229,8 @@ static void heading_draw(GfxWindow *win, GfxWidget *w, int x, int y, int foc) {
 
 GfxWidget *widget_create_heading(int x, int y, int w, int h, const char *text) {
   GfxWidget *wg = calloc(1, sizeof(GfxWidget));
+  if (!wg)
+    return NULL;
   wg->x = x;
   wg->y = y;
   wg->w = w;
@@ -1277,6 +1281,8 @@ static int btn_input(GfxWindow *win, GfxWidget *w, NavAction nav) {
 }
 GfxWidget *widget_create_button(int x, int y, int w, int h, const char *label) {
   GfxWidget *wg = calloc(1, sizeof(GfxWidget));
+  if (!wg)
+    return NULL;
   wg->x = x;
   wg->y = y;
   wg->w = w;
@@ -1320,6 +1326,8 @@ static int tog_input(GfxWindow *win, GfxWidget *w, NavAction nav) {
 }
 GfxWidget *widget_create_toggle(int x, int y, int w, int h, int *val_ptr) {
   GfxWidget *wg = calloc(1, sizeof(GfxWidget));
+  if (!wg)
+    return NULL;
   wg->x = x;
   wg->y = y;
   wg->w = w;
@@ -1360,6 +1368,8 @@ static int num_input(GfxWindow *win, GfxWidget *w, NavAction nav) {
 GfxWidget *widget_create_number(int x, int y, int w, int h, int *val_ptr,
                                 int min_v, int max_v) {
   GfxWidget *wg = calloc(1, sizeof(GfxWidget));
+  if (!wg)
+    return NULL;
   wg->x = x;
   wg->y = y;
   wg->w = w;
@@ -1401,6 +1411,8 @@ static int drop_input(GfxWindow *win, GfxWidget *w, NavAction nav) {
 GfxWidget *widget_create_dropdown(int x, int y, int w, int h, int *val_ptr,
                                   const char **opts, int nopts) {
   GfxWidget *wg = calloc(1, sizeof(GfxWidget));
+  if (!wg)
+    return NULL;
   wg->x = x;
   wg->y = y;
   wg->w = w;
@@ -1435,6 +1447,8 @@ static int text_input(GfxWindow *win, GfxWidget *w, NavAction nav) {
 GfxWidget *widget_create_text(int x, int y, int w, int h, char *buf_ptr,
                               int max_len, const char *prompt) {
   GfxWidget *wg = calloc(1, sizeof(GfxWidget));
+  if (!wg)
+    return NULL;
   wg->x = x;
   wg->y = y;
   wg->w = w;
