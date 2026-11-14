@@ -191,6 +191,16 @@ static int g_crlf;     /* 0 = LF line endings, 1 = CRLF (write \r\n) */
    error after a jump); "" when none.  Dismissed on the next keypress. */
 static char g_diag_status[512] = "";
 
+/* A message wider than the screen scrolls back and forth so all of it can be
+   read (see status_scroll_step): g_status_tick counts the steps since the
+   message appeared, g_status_shown is the message they were counted for, and
+   g_status_off is the shift it was last drawn at. */
+#define STATUS_SCROLL_PAUSE 60 /* ticks at each end: a little over a second */
+#define STATUS_SCROLL_MARGIN 2 /* pixels left clear after the last character */
+static unsigned g_status_tick;
+static char g_status_shown[sizeof(g_diag_status)];
+static int g_status_off;
+
 /* The program being edited: the file that was opened, every file it
    includes, and their labels (see project.h).  It follows the open file -
    see program_follow - so Ctrl+B builds its root, and labels and errors are
@@ -1129,6 +1139,58 @@ static void editor_search_replace(void) {
     gfx_window_alert("Replace Done", body, 1, "OK");
 }
 
+/* How far the status message has to travel to show its end: the pixels of it
+   that do not fit on the screen, or 0 when it all does. */
+static int status_overflow(void) {
+  int over = (int)strlen(g_diag_status) * GFX_CHAR_W - GFX_W;
+  return over > 0 ? over + STATUS_SCROLL_MARGIN : 0;
+}
+
+/* Draw the status message, shifted to where its scroll has got to.  A new
+   message starts from its beginning. */
+static void status_draw_message(void) {
+  int sy = GFX_H - STATUS_H;
+
+  if (strcmp(g_status_shown, g_diag_status) != 0) {
+    snprintf(g_status_shown, sizeof(g_status_shown), "%s", g_diag_status);
+    g_status_tick = 0;
+  }
+  g_status_off =
+      scroll_bounce(status_overflow(), STATUS_SCROLL_PAUSE, g_status_tick);
+
+  gfx_fillrect(0, sy, GFX_W, STATUS_H, C_STATUS_BG);
+
+  /* from the first character still on screen, which may be cut on the left */
+  int x = -(g_status_off % GFX_CHAR_W);
+  gfx_set_clip(0, sy, GFX_W, STATUS_H);
+  for (const char *p = g_diag_status + g_status_off / GFX_CHAR_W;
+       *p && x < GFX_W; p++)
+    x += gfx_drawchar(x, sy + 1, *p, g_default_theme.accent, C_STATUS_BG);
+  gfx_clear_clip();
+}
+
+/*
+ * One step of the status message's scroll, taken each time the editor finds
+ * no key down.  Returns whether the bar was redrawn and the screen is to be
+ * updated - only when the message has moved, so nothing is drawn for one that
+ * fits, or while a long one rests at either end.
+ */
+static int status_scroll_step(void) {
+  if (!g_diag_status[0] || strcmp(g_status_shown, g_diag_status) != 0)
+    return 0; /* none, or one not drawn yet: the next full redraw starts it */
+
+  int over = status_overflow();
+  if (over == 0)
+    return 0;
+
+  g_status_tick++;
+  if (scroll_bounce(over, STATUS_SCROLL_PAUSE, g_status_tick) == g_status_off)
+    return 0;
+
+  status_draw_message();
+  return 1;
+}
+
 static void render_editor_core(void) {
   int visible = num_lines - scroll_row;
   if (visible > ROWS_VIS)
@@ -1220,7 +1282,6 @@ static void render_editor_core(void) {
 
   {
     int sy = GFX_H - STATUS_H;
-    gfx_fillrect(0, sy, GFX_W, STATUS_H, C_STATUS_BG);
     char status[600];
 
     const char *fname;
@@ -1234,9 +1295,9 @@ static void render_editor_core(void) {
     if (g_diag_status[0]) {
       /* A transient message (e.g. the first assemble error) takes over the
          status bar until the next keypress. */
-      gfx_drawstr_clipped(0, sy + 1, g_diag_status, g_default_theme.accent,
-                          C_STATUS_BG, GFX_W);
+      status_draw_message();
     } else {
+      gfx_fillrect(0, sy, GFX_W, STATUS_H, C_STATUS_BG);
       snprintf(status, sizeof(status), " %s%s%s  Ln %d/%d  Col %d  %s", fname,
                g_modified ? "*" : "", g_readonly ? " [RO]" : "", cursor_row + 1,
                num_lines, cursor_col + 1, g_crlf ? "CRLF" : "LF");
@@ -4186,14 +4247,18 @@ int editor_open(const char *path) {
     int act = key_repeat_poll();
 
     if (act == ACT_NONE) {
+      if (status_scroll_step())
+        gfx_flip();
       msleep(16);
       idle();
       continue;
     }
 
     /* Any keypress dismisses a transient status message (e.g. an assemble
-       error note), restoring the normal status line. */
+       error note), restoring the normal status line.  Forgetting which one
+       was shown makes the same message, set again, scroll from its start. */
     g_diag_status[0] = '\0';
+    g_status_shown[0] = '\0';
 
     /* Gate a mutating action on a read-only file behind a confirmation.
        Viewers (pickers) and no-op undo/redo are not gated here; the pickers

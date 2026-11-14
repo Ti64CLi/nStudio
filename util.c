@@ -21,6 +21,27 @@ int my_isalnum(char c) {
          (c >= 'a' && c <= 'z');
 }
 
+int scroll_bounce(int overflow, int pause, unsigned tick) {
+  if (overflow <= 0)
+    return 0;
+  if (pause < 0)
+    pause = 0;
+
+  unsigned run = (unsigned)overflow, rest = (unsigned)pause;
+  unsigned t = tick % (2 * (rest + run));
+
+  if (t < rest)
+    return 0; /* resting at the start */
+  t -= rest;
+  if (t < run)
+    return (int)t; /* towards the end */
+  t -= run;
+  if (t < rest)
+    return overflow; /* resting at the end */
+  t -= rest;
+  return overflow - (int)t; /* back towards the start */
+}
+
 /* Case-insensitive compare of at most n chars */
 int strncaseeq(const char *a, const char *b, int n) {
   int i;

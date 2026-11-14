@@ -105,6 +105,51 @@ static void test_util(void) {
 /* ================================================================ */
 /* optab  (the shared classification source of truth)              */
 /* ================================================================ */
+/* The back-and-forth scroll of a text too wide for its space. */
+static void test_scroll_bounce(void) {
+  /* a text that fits never moves */
+  CHECK(scroll_bounce(0, 5, 0) == 0);
+  CHECK(scroll_bounce(0, 5, 1234) == 0);
+  CHECK(scroll_bounce(-40, 5, 7) == 0);
+
+  /* 10 pixels too wide, resting 3 ticks at each end: one cycle is 26 ticks */
+  static const int want[26] = {0, 0, 0,                       /* rest */
+                               0, 1, 2, 3, 4, 5, 6, 7, 8, 9, /* out  */
+                               10, 10, 10,                    /* rest */
+                               10, 9, 8, 7, 6, 5, 4, 3, 2, 1 /* back */};
+  for (unsigned t = 0; t < 26 * 3; t++)
+    CHECK(scroll_bounce(10, 3, t) == want[t % 26]);
+
+  /* it never jumps: a pixel at most between two ticks, within its range,
+     reaching both ends - whatever the sizes, and across the wrap of the
+     tick counter's cycle */
+  static const int overs[] = {1, 2, 7, 320, 2755};
+  static const int pauses[] = {0, 1, 60};
+  for (unsigned o = 0; o < sizeof(overs) / sizeof(overs[0]); o++)
+    for (unsigned p = 0; p < sizeof(pauses) / sizeof(pauses[0]); p++) {
+      int over = overs[o], pause = pauses[p];
+      unsigned period = 2u * (unsigned)(over + pause);
+      int prev = scroll_bounce(over, pause, 0), lo = prev, hi = prev, ok = 1;
+      for (unsigned t = 1; t <= 2 * period; t++) {
+        int at = scroll_bounce(over, pause, t);
+        if (at < 0 || at > over || at - prev > 1 || prev - at > 1)
+          ok = 0;
+        if (at < lo)
+          lo = at;
+        if (at > hi)
+          hi = at;
+        prev = at;
+      }
+      CHECK(ok);
+      CHECK(lo == 0 && hi == over);
+      CHECK(scroll_bounce(over, pause, 0) == 0);
+    }
+
+  /* a negative pause is no pause */
+  CHECK(scroll_bounce(4, -3, 4) == 4);
+  CHECK(scroll_bounce(4, -3, 5) == 3);
+}
+
 static void test_optab(void) {
   printf("optab\n");
 
@@ -1652,6 +1697,7 @@ static void test_nasmlink(void) {
 
 int main(void) {
   test_util();
+  test_scroll_bounce();
   test_optab();
   test_gapbuf();
   test_gb_load();
