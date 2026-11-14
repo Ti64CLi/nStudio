@@ -56,9 +56,12 @@ static int endswith_ci(const char *s, const char *suffix) {
 }
 
 /* An asm source name matches ".<ext>.tns" or bare ".<ext>"
-   (the nasm assembler accepts both). */
+   (the nasm assembler accepts both).  With no extension configured every
+   file is a source, as it is for the editor and for nasm. */
 static int br_is_asm_name(const char *name) {
   char suf[48];
+  if (!g_settings.asm_extension[0])
+    return 1;
   snprintf(suf, sizeof(suf), ".%s.tns", g_settings.asm_extension);
   if (endswith_ci(name, suf))
     return 1;
@@ -194,6 +197,8 @@ static void br_draw(const char *cwd, int sel, int scroll, int pick_dir,
   const char *hint;
   if (pick_dir) {
     hint = "Tab:save here  Enter:open  Esc:cancel";
+  } else if (!g_settings.asm_extension[0]) {
+    hint = "Enter:open  Esc:cancel"; /* nothing to filter on */
   } else if (filter_asm) {
     hint = "Tab:all files  Enter:open  Esc:cancel";
   } else {
