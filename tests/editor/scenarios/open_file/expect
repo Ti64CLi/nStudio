@@ -1,0 +1,4 @@
+# the filter shows sources only; Tab shows every file
+has Tab:all files  Enter:open  Esc:cancel
+has util.inc.tns
+has Tab:*.asm.tns  Enter:open  Esc:cancel

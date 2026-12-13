@@ -1,0 +1,4 @@
+has Save before assembling?
+has Save & Assemble
+has [nl_exec]
+same prog.asm.tns after.asm

@@ -107,9 +107,11 @@ This will produce the `nstudio.tns` executable.
 Both test suites run on the computer, with its own C compiler rather than the Ndless toolchain:
 
 ```bash
-make test         # unit tests of the editor's core modules
+make test         # unit tests of the core modules, then the editor itself
 make integration  # nStudio and nasm together, end to end
 ```
+
+The editor tests run the real editor, with its dialogs and drawing code, from key scripts: each scenario in `tests/editor/scenarios/` presses keys, then checks what the screen showed and what was saved. A stand-in build tool answers Ctrl+B with a prepared report, so the build flow is tested without nasm. `tests/editor/run.sh` explains how to write one.
 
 The integration test builds nasm from its sources and assembles a set of scenarios exactly as the editor does, checking what nStudio makes of each result (diagnostics, where they point, the program it offers to run). It also checks that the settings file survives a round trip through nasm. It needs a checkout of [nasm](https://github.com/Ti64CLi/nasm): by default it looks in `./nasm`, or set `NASM_DIR=<path>`. `python3`, if present, is used to check nasm's diagnostics files against their documented format.
 

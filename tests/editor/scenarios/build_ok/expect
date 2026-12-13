@@ -1,0 +1,4 @@
+has --no-ui --report=2 --format=zehn --diagnostics-file=nstudio_diag.json
+has Assembled prog.tns
+has (Zehn, 12 bytes)
+final prog.asm.tns  Ln 1/8  Col 1

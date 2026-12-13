@@ -1,0 +1,3 @@
+has Enter:replace  Tab:skip  A:all
+has Replaced 2 occurrence(s).
+same prog.asm.tns after.asm

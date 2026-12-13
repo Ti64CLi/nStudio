@@ -1,0 +1,3 @@
+has blob.bin [RO]
+has holds binary data, which editing as text
+final blob.bin*  Ln 1/2  Col 2

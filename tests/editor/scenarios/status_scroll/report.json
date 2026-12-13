@@ -1,0 +1,2 @@
+{"version":2,"status":"errors","output":"@DIR@/prog.tns","format":"zehn","code_size":0,"errors":1,"warnings":0,"diagnostics":[
+{"severity":"error","code":"operand-branch","file":"@DIR@/prog.asm.tns","line":3,"col":8,"end_col":14,"message":"Branch target out of range: helper lies further than the 32 MB a BL can reach from here","source_line":"    bl helper","expanded_from":"","related":[],"include_stack":[]}]}

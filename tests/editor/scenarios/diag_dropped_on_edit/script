@@ -1,0 +1,3 @@
+ctrl+b esc
+2*down "x" ctrl+n snap
+right enter snap   # Don't Save: on to the error in util.inc.tns

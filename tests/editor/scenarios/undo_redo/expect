@@ -1,0 +1,4 @@
+# undo takes the typed word back out, redo puts it back
+has prog.asm.tns*  Ln 1/8  Col 1
+has prog.asm.tns*  Ln 1/8  Col 5
+same prog.asm.tns after.asm

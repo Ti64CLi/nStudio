@@ -6,6 +6,7 @@
 #include <keys.h>
 #include <libndls.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,6 +63,14 @@ void gfx_flip(void) { lcd_blit(fb, SCR_320x240_565); }
 /* Primitives (Clip-Aware)                                      */
 /* --------------------------------------------------------------*/
 
+#ifdef GFX_HOST_TEXT
+/* The editor test harness (tests/editor_host.c) is told what text is drawn
+   where, and which areas are painted over, so it can read the screen back as
+   text.  Never part of the calculator build. */
+void gfx_host_text(int x, int y, char ch);
+void gfx_host_clear(int x, int y, int w, int h);
+#endif
+
 void gfx_setpixel(int x, int y, uint16_t col) {
   if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1)
     fb[y * GFX_W + x] = col;
@@ -76,6 +85,10 @@ void gfx_fillrect(int x, int y, int w, int h, uint16_t col) {
   int run = cx1 - cx0;
   if (run <= 0)
     return;
+#ifdef GFX_HOST_TEXT
+  if (cy1 > cy0)
+    gfx_host_clear(cx0, cy0, run, cy1 - cy0);
+#endif
 
   for (int r = cy0; r < cy1; r++) {
     uint16_t *row = fb + r * GFX_W + cx0;
@@ -231,6 +244,11 @@ static const uint8_t font5x8[][GFX_FONT_H] = {
 };
 
 int gfx_drawchar(int x, int y, char ch, uint16_t fg, uint16_t bg) {
+#ifdef GFX_HOST_TEXT
+  if (x >= clip_x0 && x + GFX_CHAR_W <= clip_x1 && y >= clip_y0 &&
+      y + GFX_FONT_H <= clip_y1)
+    gfx_host_text(x, y, ch);
+#endif
   uint8_t idx = (uint8_t)ch;
   if (idx < 32 || idx > 126)
     idx = 63;

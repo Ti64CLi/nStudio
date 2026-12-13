@@ -1,0 +1,5 @@
+# editing drops this file's error; the one in util.inc.tns stays, and
+# reaching it means leaving the edited file
+has Unsaved Changes
+has Error 1/1 in util.inc.tns, line 2
+lacks Error 1/2 in

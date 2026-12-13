@@ -1,0 +1,4 @@
+has File     > Save (Ctrl+S)
+has Edit     > Undo (Ctrl+Z)
+has Assemble
+has View

@@ -1,0 +1,5 @@
+# no build, no labels, no View or Assemble menu
+has Not available for this kind of file
+has Navigate    Open (Ctrl+O)
+lacks Assemble
+lacks View

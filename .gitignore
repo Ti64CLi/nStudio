@@ -4,5 +4,6 @@
 *.zehn
 nstudio.tns
 tests/run_tests
+tests/build/
 integration/build/
 /nasm/

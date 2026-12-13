@@ -1,0 +1,3 @@
+{"version":2,"status":"errors","output":"@DIR@/prog.tns","format":"zehn","code_size":0,"errors":2,"warnings":0,"diagnostics":[
+{"severity":"error","code":"operand-branch","file":"@DIR@/prog.asm.tns","line":3,"col":8,"end_col":14,"message":"Branch target out of range","source_line":"    bl helper","expanded_from":"","related":[],"include_stack":[]},
+{"severity":"error","code":"syntax","file":"@DIR@/util.inc.tns","line":2,"col":5,"end_col":8,"message":"This instruction (name:ADR, flags:) needs a label that is defined somewhere in the program, which count is not, as far as the assembler can tell","source_line":"    adr r0, count","expanded_from":"","related":[],"include_stack":[{"file":"@DIR@/prog.asm.tns","line":5}]}]}

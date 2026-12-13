@@ -35,19 +35,34 @@ $(EXE).tns: $(EXE).elf
 -include $(DEPS)
 
 # ----------------------------------------------------------------------
-# Host-side unit tests.  These run on the development machine with the
-# system compiler (NOT nspire-gcc) and cover only the pure modules that
-# have no editor / graphics / Ndless dependency.  Compiled in a single
-# invocation to a standalone binary, so no host .o files ever collide
-# with the ARM objects above.
+# Host-side tests.  These run on the development machine with the system
+# compiler (NOT nspire-gcc): unit tests of the pure modules, then the editor
+# played from key scripts.  Each is compiled in a single invocation to a
+# standalone binary, so no host .o files ever collide with the ARM objects
+# above.
 # ----------------------------------------------------------------------
 HOSTCC ?= cc
 HOSTCFLAGS = -Wall -W -O0 -g -I.
 TEST_BIN = tests/run_tests
 TEST_MODULES = util.c optab.c gapbuf.c asmdiag.c asmdb.c fileio.c textdiff.c undo.c nasmlink.c asmlang.c project.c
 
-test: $(TEST_BIN)
+# The editor itself, with its dialogs and drawing code, built for the host
+# and played from key scripts (tests/editor/).  tests/host/ stands in for
+# Ndless's headers; GFX_HOST_TEXT lets the harness read the screen as text,
+# and the config and report files are kept in each scenario's scratch folder.
+EDITOR_HOST = tests/build/editor_host
+EDITOR_HOST_SRCS = tests/editor_host.c editor.c editor_ui.c gfx.c browser.c \
+  settings.c syntax.c lang.c lang_arm.c $(TEST_MODULES)
+
+$(EDITOR_HOST): $(EDITOR_HOST_SRCS) $(wildcard *.h) $(wildcard tests/host/*.h)
+	mkdir -p tests/build
+	$(HOSTCC) $(HOSTCFLAGS) -Wno-format-truncation -Itests/host \
+	  -DGFX_HOST_TEXT '-DSETTINGS_FILE="nstudio.cfg"' \
+	  '-DLANG_REPORT_FILE="nstudio_diag.json"' -o $@ $(EDITOR_HOST_SRCS)
+
+test: $(TEST_BIN) $(EDITOR_HOST)
 	./$(TEST_BIN)
+	sh tests/editor/run.sh $(EDITOR_HOST)
 
 # --wrap lets the tests make a chosen allocation fail, so the out-of-memory
 # paths - which decide whether an edit is recorded, whether the line table is
@@ -71,6 +86,6 @@ integration:
 
 clean:
 	rm -f $(OBJS) $(DEPS) $(EXE).tns $(EXE).elf $(EXE).tns.zehn $(TEST_BIN)
-	rm -rf integration/build
+	rm -rf integration/build tests/build
 
 .PHONY: all clean test integration

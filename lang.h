@@ -48,7 +48,9 @@ typedef struct {
 /* Where the build tool is told to write its results report, for nStudio to
    read back (see asmdiag.h for the contract).  Lives in the shared Ndless
    config directory, which already holds nstudio.cfg. */
+#ifndef LANG_REPORT_FILE /* overridable, so the host tests use a scratch file */
 #define LANG_REPORT_FILE "/documents/ndless/nstudio_diag.json"
+#endif
 
 /* How a program in the language is built: by running a tool that writes a
    results report. */

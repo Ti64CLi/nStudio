@@ -1,0 +1,10 @@
+# the list first, then the first error in this file, then the one
+# reached through the INCLUDE, its details and the list from that file
+has Diagnostics  (2)
+has E  Ln 3     Branch target out of range
+has Error 1/2, line 3: Branch target out of range
+has Error 2/2 in util.inc.tns, line 2
+has Included from:
+has prog.asm.tns:5
+has E  prog.asm.tns:3  Branch target out of range
+has Error 1/2 in prog.asm.tns, line 3

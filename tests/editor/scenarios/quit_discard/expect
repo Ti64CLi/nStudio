@@ -1,0 +1,3 @@
+has Unsaved Changes
+has [editor returned 0]
+same prog.asm.tns ../../common/prog.asm.tns

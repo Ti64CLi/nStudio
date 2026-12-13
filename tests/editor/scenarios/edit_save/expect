@@ -1,0 +1,4 @@
+# Doc goes to the end of the line; Enter opens one below it
+has [editor returned 1]
+same prog.asm.tns after.asm
+final  prog.asm.tns  Ln 2/9  Col 15  LF

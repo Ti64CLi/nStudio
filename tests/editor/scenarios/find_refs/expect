@@ -1,0 +1,2 @@
+has count  (2 references)
+has util.inc.tns:2  adr r0, count

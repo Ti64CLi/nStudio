@@ -1,0 +1,4 @@
+# Ctrl+Enter on a BL opens its target's file; Ctrl+Shift+Enter comes back
+has util.inc.tns  Ln 1/4  Col 1
+has prog.asm.tns  Ln 3/8  Col 1
+final Nowhere to jump back to
