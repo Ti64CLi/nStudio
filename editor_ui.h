@@ -4,37 +4,22 @@
  *
  * These dialogs are pure reference UI: each takes over the screen, runs its own
  * key loop and returns what the user chose (or nothing, when cancelled).  They
- * read the static tables in asmdb.c and draw through gfx.c, and deliberately
- * know nothing about the text buffer, the cursor or the open file - acting on
- * the result, including any read-only confirmation, is the caller's job.  That
- * separation is what keeps them out of editor.c.
+ * draw through gfx.c, and deliberately know nothing about the text buffer, the
+ * cursor or the open file - acting on the result, including any read-only
+ * confirmation, is the caller's job.  That separation is what keeps them out
+ * of editor.c.
+ *
+ * The ARM reference windows are drawn in the same file but belong to the ARM
+ * language: see asmui.h.
  */
 #ifndef EDITOR_UI_H_INCLUDED
 #define EDITOR_UI_H_INCLUDED
 
-#include "asmdb.h"
+#include <stdint.h>
 
 /* Grid of special characters that are not on the keypad.
    Returns the selected character, or 0 when cancelled. */
 char charmap_pick(void);
-
-/* Categorised ARM instruction catalog: collapsible groups, with a detail view
-   for the selected entry.  Returns the chosen mnemonic - a pointer into the
-   static catalog tables, so it stays valid - or NULL when cancelled. */
-const char *catalog_pick(void);
-
-/* Scrollable list of Ndless syscalls with their numbers and signatures.
-   Returns the chosen entry (static storage), or NULL when cancelled. */
-const SyscallInfo *syscall_pick(void);
-
-/* Detail popup for one syscall: name, number, arguments and description.
-   Shared with the cheat sheet, which shows it for the SWI under the cursor. */
-void syscall_show_desc(const SyscallInfo *si);
-
-/* Full-width detail popup for one instruction: signature, description and the
-   CPSR flags it affects.  Used by the cheat sheet for the mnemonic under the
-   cursor; the catalog keeps its own narrower detail view. */
-void mnem_show_desc(const MnemInfo *mi);
 
 /* Draw `text` wrapped at word boundaries into a popup body, at most
    `max_lines` lines.  Returns the number of lines drawn.  Shared by the popups
@@ -49,8 +34,8 @@ int ui_draw_wrapped(const char *text, int wx, int ty, int max_w, int max_lines,
 #define MAX_LABEL_LEN 64
 
 /* One entry of the label table.  The editor gathers these from the buffer and
-   the program's other files - under nasm's rule, an identifier in column 0 -
-   and the picker below only displays them. */
+   the program's other files - by the rule of the program's language - and the
+   picker below only displays them. */
 typedef struct {
   char name[MAX_LABEL_LEN];
   int line;          /* 0-based line index */

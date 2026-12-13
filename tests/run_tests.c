@@ -910,6 +910,109 @@ static void test_asmdiag(void) {
 /* ================================================================ */
 /* asmlang + project  (the program and its symbols)                 */
 /* ================================================================ */
+/* The roles asmlang_classify gives `line`, one letter per character:
+   . text, K keyword, R register, N number, L label, C comment, D directive,
+   S string.  In a static buffer. */
+static const char *roles_of(const char *line) {
+  static char out[160];
+  unsigned char roles[160];
+  int len = (int)strlen(line);
+  memset(roles, 0xEE, sizeof(roles)); /* a role left unset shows as '?' */
+  asmlang_classify(line, len, roles);
+  for (int i = 0; i < len; i++)
+    out[i] = roles[i] <= LANG_STRING ? ".KRNLCDS"[roles[i]] : '?';
+  out[len] = '\0';
+  return out;
+}
+
+static void test_asmlang_lines(void) {
+  printf("asmlang lines\n");
+
+  /* ---- what each character of a line is ---- */
+  CHECK(strcmp(roles_of(""), "") == 0);
+  CHECK(strcmp(roles_of("loop    mov r0, #0x10 ; hi"),
+               "LLLL....KKK.RR..NNNNN.CCCC") == 0);
+  /* a ';' inside quotes is not a comment.  (DCB reads as an instruction:
+     nasm's tables list the directives among the operation names, and an
+     operation name is looked for first.) */
+  CHECK(strcmp(roles_of("    DCB \"a;b\", 'c'  ; x"),
+               "....KKK.SSSSS..SSS..CCC") == 0);
+  /* an unterminated string runs to the end of the line */
+  CHECK(strcmp(roles_of("    DCB \"abc ; x"), "....KKK.SSSSSSSS") == 0);
+  /* brackets are plain text (the renderer colours them by depth), and a
+     number stops at the bracket that closes it */
+  CHECK(strcmp(roles_of("    ldr r0, [r1, #4]!"), "....KKK.RR...RR..NN..") ==
+        0);
+  /* condition and flag suffixes in either order, and shift names */
+  CHECK(strcmp(roles_of("    addeqs r0, r0, lsl #2"),
+               "....KKKKKK.RR..RR..KKK.NN") == 0);
+  CHECK(strcmp(roles_of("    ADDSEQ R0, R0, RRX"), "....KKKKKK.RR..RR..KKK") ==
+        0);
+  /* a label is a word in column 0 that is no keyword; elsewhere a name is
+     just text */
+  CHECK(strcmp(roles_of("mov"), "KKK") == 0);
+  CHECK(strcmp(roles_of("total EQU 5"), "LLLLL.KKK.N") == 0);
+  CHECK(strcmp(roles_of("    b total"), "....K......") == 0);
+  CHECK(strcmp(roles_of("_x"), "..") == 0);
+  /* numbers: digit-led literals and anything after '#' */
+  CHECK(strcmp(roles_of("    DCD 0x1F, 12, #name"), "....KKK.NNNN..NN..NNNNN") ==
+        0);
+  /* a comment takes the rest of the line */
+  CHECK(strcmp(roles_of("; mov r0, \"x\""), "CCCCCCCCCCCCC") == 0);
+  /* only the first `len` characters are read, and written */
+  {
+    unsigned char roles[8];
+    memset(roles, 0xEE, sizeof(roles));
+    asmlang_classify("mov r0", 3, roles);
+    CHECK(roles[0] == LANG_KEYWORD && roles[2] == LANG_KEYWORD);
+    CHECK(roles[3] == 0xEE);
+  }
+
+  /* ---- the number of a SWI/SVC ---- */
+  long num = -1;
+  CHECK(asmlang_swi_number("    swi #0x200001", 17, &num) && num == 0x200001);
+  CHECK(asmlang_swi_number("    SVC 5 ; exit", 16, &num) && num == 5);
+  CHECK(asmlang_swi_number("lbl swi #12", 11, &num) && num == 12);
+  CHECK(!asmlang_swi_number("    swi", 7, &num));
+  CHECK(!asmlang_swi_number("    swi r0", 10, &num));
+  CHECK(!asmlang_swi_number("    mov r0, #1", 14, &num));
+  CHECK(!asmlang_swi_number("    ; swi 3", 11, &num));
+  CHECK(!asmlang_swi_number("    swix 3", 10, &num));
+  CHECK(!asmlang_swi_number("", 0, &num));
+
+  /* ---- what a branch jumps to ---- */
+  char name[16];
+  int why = -1;
+  CHECK(asmlang_branch_target("    bl helper ; call", name, sizeof(name),
+                              &why) == LANG_JUMP_NAME);
+  CHECK(strcmp(name, "helper") == 0);
+  CHECK(asmlang_branch_target("\tBNE loop", name, sizeof(name), &why) ==
+        LANG_JUMP_NAME);
+  CHECK(strcmp(name, "loop") == 0);
+  /* a register is no label, and no operand is no target */
+  CHECK(asmlang_branch_target("    bx lr", name, sizeof(name), &why) ==
+        LANG_JUMP_WHY);
+  CHECK(why == 1);
+  CHECK(asmlang_branch_target("    b", name, sizeof(name), &why) ==
+        LANG_JUMP_WHY);
+  CHECK(why == 0);
+  CHECK(asmlang_branch_target("    b ; nowhere", name, sizeof(name), &why) ==
+        LANG_JUMP_WHY);
+  CHECK(why == 0);
+  /* only a line that starts with a branch: not one with a label first, nor
+     any other instruction */
+  CHECK(asmlang_branch_target("    mov r0, r1", name, sizeof(name), &why) ==
+        LANG_JUMP_NONE);
+  CHECK(asmlang_branch_target("loop b loop", name, sizeof(name), &why) ==
+        LANG_JUMP_NONE);
+  CHECK(asmlang_branch_target("", name, sizeof(name), &why) == LANG_JUMP_NONE);
+  /* a name too long is cut to fit, never overrun */
+  char small[4] = "###";
+  CHECK(asmlang_branch_target("    b helper", small, sizeof(small), &why) ==
+        LANG_JUMP_NAME);
+  CHECK(strcmp(small, "hel") == 0);
+}
+
 static void test_asmlang(void) {
   printf("asmlang\n");
   char out[16];
@@ -1544,7 +1647,7 @@ static void test_gb_load(void) {
 
   /* a source: CRLF becomes LF, and the style is reported */
   CHECK(write_tmp_bytes("a\r\nb\r\n", 6, path));
-  CHECK(gb_load_file(&g, path, 1, &crlf) == GB_LOAD_OK);
+  CHECK(gb_load_file(&g, path, GB_TEXT, &crlf, NULL) == GB_LOAD_OK);
   CHECK(gb_equals(&g, "a\nb\n", 4));
   CHECK(crlf == 1);
   CHECK(g.gap_lo == 0); /* cursor at the top */
@@ -1553,15 +1656,47 @@ static void test_gb_load(void) {
 
   /* anything else is byte-exact, NUL and CRLF included */
   CHECK(write_tmp_bytes("x\0y\r\n", 5, path));
-  CHECK(gb_load_file(&g, path, 0, &crlf) == GB_LOAD_OK);
+  CHECK(gb_load_file(&g, path, GB_BYTES, &crlf, NULL) == GB_LOAD_OK);
   CHECK(gb_equals(&g, "x\0y\r\n", 5));
   CHECK(crlf == 0);
+  gb_free(&g);
+
+  /* left to guess, a file holding a NUL is binary: byte-exact, and said so */
+  int binary = -1;
+  CHECK(gb_load_file(&g, path, GB_GUESS, &crlf, &binary) == GB_LOAD_OK);
+  CHECK(gb_equals(&g, "x\0y\r\n", 5));
+  CHECK(crlf == 0 && binary == 1);
+  gb_free(&g);
+  unlink(path);
+
+  /* ...even when the NUL is its very last byte */
+  CHECK(write_tmp_bytes("text\r\n\0", 7, path));
+  CHECK(gb_load_file(&g, path, GB_GUESS, &crlf, &binary) == GB_LOAD_OK);
+  CHECK(gb_equals(&g, "text\r\n\0", 7));
+  CHECK(crlf == 0 && binary == 1);
+  gb_free(&g);
+  unlink(path);
+
+  /* ...and one without is text, whatever it is called */
+  CHECK(write_tmp_bytes("a\r\nb\tc\xe9\r\n", 9, path));
+  binary = -1;
+  CHECK(gb_load_file(&g, path, GB_GUESS, &crlf, &binary) == GB_LOAD_OK);
+  CHECK(gb_equals(&g, "a\nb\tc\xe9\n", 7));
+  CHECK(crlf == 1 && binary == 0);
+  gb_free(&g);
+  unlink(path);
+
+  /* an empty file is text */
+  CHECK(write_tmp_bytes("", 0, path));
+  binary = -1;
+  CHECK(gb_load_file(&g, path, GB_GUESS, &crlf, &binary) == GB_LOAD_OK);
+  CHECK(gb_len(&g) == 0 && crlf == 0 && binary == 0);
   gb_free(&g);
   unlink(path);
 
   /* no such file: an empty buffer, to become it */
-  CHECK(gb_load_file(&g, "/tmp/nstudio_no_such_file_zzz", 1, &crlf) ==
-        GB_LOAD_MISSING);
+  CHECK(gb_load_file(&g, "/tmp/nstudio_no_such_file_zzz", GB_TEXT, &crlf,
+                     NULL) == GB_LOAD_MISSING);
   CHECK(gb_len(&g) == 0);
   gb_free(&g);
 
@@ -1575,7 +1710,7 @@ static void test_gb_load(void) {
   int saw_failed = 0, saw_ok = 0, bad = 0;
   for (int k = 0; k < 4; k++) {
     fail_alloc_after(k);
-    GbLoadResult r = gb_load_file(&g, path, 1, &crlf);
+    GbLoadResult r = gb_load_file(&g, path, GB_TEXT, &crlf, NULL);
     fail_alloc_never();
     if (r == GB_LOAD_FAILED) {
       saw_failed = 1;
@@ -1710,6 +1845,7 @@ int main(void) {
   test_asmreport();
   test_relative_path();
   test_asmlang();
+  test_asmlang_lines();
   test_project();
   test_asmdb();
   test_fileio();

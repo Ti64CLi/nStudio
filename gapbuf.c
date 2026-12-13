@@ -108,10 +108,12 @@ int gb_insert_n(GapBuf *g, const char *s, int n) {
   return n;
 }
 
-GbLoadResult gb_load_file(GapBuf *g, const char *path, int strip_crlf,
-                          int *had_crlf) {
+GbLoadResult gb_load_file(GapBuf *g, const char *path, GbLoadMode mode,
+                          int *had_crlf, int *binary) {
   gb_init(g);
   *had_crlf = 0;
+  if (binary)
+    *binary = 0;
 
   /* Ask the filesystem first: a file that exists but cannot be opened (for
      want of memory, say) must not be mistaken for one that does not. */
@@ -137,6 +139,12 @@ GbLoadResult gb_load_file(GapBuf *g, const char *path, int strip_crlf,
 
     if (got == (size_t)sz) {
       int out = (int)got;
+      int strip_crlf = (mode == GB_TEXT);
+      if (mode == GB_GUESS) {
+        strip_crlf = (memchr(dst, '\0', got) == NULL);
+        if (binary)
+          *binary = !strip_crlf;
+      }
       if (strip_crlf) {
         out = 0;
         for (size_t i = 0; i < got; i++) {

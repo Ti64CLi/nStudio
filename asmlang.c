@@ -8,6 +8,7 @@
  */
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -134,6 +135,137 @@ int asmlang_mentions(const char *line, const char *name) {
       return 1;
   }
   return 0;
+}
+
+void asmlang_classify(const char *line, int len, unsigned char *roles) {
+  int i = 0;
+
+  while (i < len) {
+    char c = line[i];
+
+    if (c == ';') {
+      while (i < len)
+        roles[i++] = LANG_COMMENT;
+      break;
+    }
+
+    if (c == '"' || c == '\'') {
+      char delim = c;
+      roles[i++] = LANG_STRING;
+      while (i < len && line[i] != delim)
+        roles[i++] = LANG_STRING;
+      if (i < len)
+        roles[i++] = LANG_STRING;
+      continue;
+    }
+
+    /* Immediates: #... (named constants too) and any digit-led literal
+       (decimal, 0x hex, 0 octal, 0b binary). */
+    if (c == '#' || isdigit((unsigned char)c)) {
+      while (i < len && !isspace((unsigned char)line[i]) && line[i] != ',' &&
+             line[i] != ']' && line[i] != ')' && line[i] != ';')
+        roles[i++] = LANG_NUMBER;
+      continue;
+    }
+
+    if (isalpha((unsigned char)c) || c == '_') {
+      int start = i;
+      while (i < len && (isalnum((unsigned char)line[i]) || line[i] == '_'))
+        i++;
+      int wlen = i - start;
+
+      unsigned char role = LANG_TEXT;
+      if (syn_is_reg(line + start, wlen))
+        role = LANG_REGISTER;
+      else if (syn_is_mnem(line + start, wlen) ||
+               syn_is_shift(line + start, wlen))
+        role = LANG_KEYWORD;
+      else if (syn_is_directive(line + start, wlen))
+        role = LANG_DIRECTIVE;
+      else if (start == 0 && syn_is_label_word(line + start, wlen))
+        role = LANG_LABEL;
+
+      memset(roles + start, role, (size_t)wlen);
+      continue;
+    }
+
+    roles[i++] = LANG_TEXT;
+  }
+}
+
+/* Handles a leading label token: every word of the line is tried, up to its
+   comment. */
+int asmlang_swi_number(const char *line, int len, long *out_num) {
+  int i = 0;
+  while (i < len) {
+    while (i < len && (line[i] == ' ' || line[i] == '\t'))
+      i++;
+    if (i >= len || line[i] == ';')
+      break;
+
+    int start = i;
+    while (i < len && (isalnum((unsigned char)line[i]) || line[i] == '_'))
+      i++;
+    int tok_len = i - start;
+
+    if (tok_len == 3 && (strncasecmp(line + start, "swi", 3) == 0 ||
+                         strncasecmp(line + start, "svc", 3) == 0)) {
+      while (i < len && (line[i] == ' ' || line[i] == '\t'))
+        i++;
+      if (i < len && line[i] == '#')
+        i++;
+      if (i < len) {
+        char *end;
+        long v = strtol(line + i, &end, 0);
+        if (end != line + i) {
+          *out_num = v;
+          return 1;
+        }
+      }
+      return 0;
+    }
+    while (i < len && line[i] != ' ' && line[i] != '\t' && line[i] != ';')
+      i++;
+  }
+  return 0;
+}
+
+int asmlang_branch_target(const char *line, char *out, int outsz, int *why) {
+  int len = (int)strlen(line);
+
+  int i = 0;
+  while (i < len && (line[i] == ' ' || line[i] == '\t'))
+    i++;
+  int mstart = i;
+  while (i < len && (isalnum((unsigned char)line[i]) || line[i] == '_'))
+    i++;
+  int mlen = i - mstart;
+
+  if (mlen == 0 || !is_branch_base(line + mstart, mlen))
+    return LANG_JUMP_NONE;
+
+  while (i < len && (line[i] == ' ' || line[i] == '\t'))
+    i++;
+  int ostart = i;
+  while (i < len && line[i] != ' ' && line[i] != '\t' && line[i] != ',' &&
+         line[i] != ';')
+    i++;
+  int olen = i - ostart;
+
+  if (olen == 0) {
+    *why = 0;
+    return LANG_JUMP_WHY;
+  }
+  if (olen >= outsz)
+    olen = outsz - 1;
+  memcpy(out, line + ostart, (size_t)olen);
+  out[olen] = '\0';
+
+  if (syn_is_reg(out, olen)) {
+    *why = 1;
+    return LANG_JUMP_WHY;
+  }
+  return LANG_JUMP_NAME;
 }
 
 const ProjectLang asmlang_project = {nasmlink_include_operand,

@@ -1,23 +1,24 @@
 /*
  * syntax.h
- * ARM assembly tokenisation and highlighted line rendering.
- *
- * nasm syntax notes (see nasm's README):
- *   - labels sit in column 0, instructions must be indented
- *   - comments start at ';' (outside quotes)
- *   - directives are bare words (ALIGN, DCD, EQU, ...), never dot-prefixed
+ * Coloured line rendering, for whatever language the line is written in.
  */
 #ifndef SYNTAX_H_INCLUDED
 #define SYNTAX_H_INCLUDED
 
 #include <stdint.h>
 
-#include "asmlang.h" /* the word classifiers the highlighter is built on */
+#include "lang.h"
 
-/* SWI/SVC line scanner shared by the renderer and the cheat sheet */
-int syntax_scan_swi(const char *line, int len, long *out_num);
-
-void render_line_highlighted(const char *line_buf, int px, int py,
-                             uint16_t bg, int col_off, int max_w);
+/*
+ * Draw `line_buf` at (px, py), scrolled `col_off` columns to the left and
+ * clipped to `max_w` pixels, on background `bg`; the rest of the width is
+ * cleared.  Each character takes the colour of its role in `lang`, brackets
+ * that of their nesting depth, and the language's hint for the line follows
+ * it.  Plain text, and any language while Syntax Colors is off in Preferences,
+ * are drawn in the text colour alone.
+ */
+void render_line_highlighted(const Language *lang, const char *line_buf,
+                             int px, int py, uint16_t bg, int col_off,
+                             int max_w);
 
 #endif /* SYNTAX_H_INCLUDED */

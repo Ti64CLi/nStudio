@@ -1,76 +1,40 @@
 /*
  * syntax.c
- * ARM assembly tokeniser / syntax highlighting for the nStudio editor.
+ * Coloured line rendering for the nStudio editor.
  *
- * All keyword classification is driven by the vendored optab.c tables,
- * which are shared verbatim with the nasm assembler: whatever nasm
- * assembles is what the editor highlights.
- *
- * nasm syntax (see nasm's README):
- *   - labels sit in column 0 (letter first, then alnum/underscore),
- *     with NO trailing colon; instructions must be indented
- *   - comments run from ';' to end of line (the renderer consumes
- *     quoted strings first, so ';' inside quotes is safe)
- *   - directives are bare words (ALIGN, DCD, EQU, ...), never dot-
- *     or percent-prefixed
- *   - both pre-UAL (LDMEQFD, LDREQB) and UAL (LDMFDEQ, SUBSEQ)
- *     suffix orders are accepted
- *   - numeric literals: decimal, 0x hex, 0 octal, 0b binary, 'c' char
+ * Knows no language: the one the line is written in says what each character
+ * is (lang.h), and this draws it in the theme's colour for that role.  The
+ * brackets of ordinary text are coloured here, by nesting depth, which is the
+ * same in every language.
  */
 
-#include <ctype.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
-#include "asmdb.h"
-#include "asmlang.h"
 #include "gfx.h"
-#include "optab.h"
 #include "settings.h"
 #include "syntax.h"
-#include "util.h"
 
 #define C_FG settings_col(g_settings.ui_fg)
-#define C_MNEM settings_col(g_settings.syn.mnem)
-#define C_REG settings_col(g_settings.syn.reg)
-#define C_IMM settings_col(g_settings.syn.imm)
-#define C_LABEL settings_col(g_settings.syn.label)
 #define C_CMT settings_col(g_settings.syn.comment)
-#define C_DIR settings_col(g_settings.syn.directive)
-#define C_STR settings_col(g_settings.syn.string)
 
-typedef enum {
-  TOK_OTHER,
-  TOK_MNEM,
-  TOK_REG,
-  TOK_IMM,
-  TOK_LABEL,
-  TOK_CMT,
-  TOK_DIR,
-  TOK_STR
-} TokType;
-
-static uint16_t tok_colour(TokType t) {
-  if (!g_settings.syntax_highlight)
-    return C_FG;
-  switch (t) {
-  case TOK_MNEM:
-    return C_MNEM;
-  case TOK_REG:
-    return C_REG;
-  case TOK_IMM:
-    return C_IMM;
-  case TOK_LABEL:
-    return C_LABEL;
-  case TOK_CMT:
+static uint16_t role_colour(unsigned char role) {
+  switch (role) {
+  case LANG_KEYWORD:
+    return settings_col(g_settings.syn.mnem);
+  case LANG_REGISTER:
+    return settings_col(g_settings.syn.reg);
+  case LANG_NUMBER:
+    return settings_col(g_settings.syn.imm);
+  case LANG_LABEL:
+    return settings_col(g_settings.syn.label);
+  case LANG_COMMENT:
     return C_CMT;
-  case TOK_DIR:
-    return C_DIR;
-  case TOK_STR:
-    return C_STR;
+  case LANG_DIRECTIVE:
+    return settings_col(g_settings.syn.directive);
+  case LANG_STRING:
+    return settings_col(g_settings.syn.string);
   default:
     return C_FG;
   }
@@ -101,16 +65,58 @@ static uint16_t bracket_depth_color(int depth) {
   }
 }
 
-void render_line_highlighted(const char *line_buf, int px, int py, uint16_t bg,
-                             int col_off, int max_w) {
+/* The roles of the line being drawn.  Ordinary lines use the fixed buffer; a
+   longer one grows a second, kept from line to line.  NULL from roles_for()
+   means there is no memory for this line's, and it is drawn uncoloured. */
+#define ROLES_STATIC 1024
+
+static unsigned char roles_static[ROLES_STATIC];
+static unsigned char *roles_dyn = NULL;
+static int roles_dyn_cap = 0;
+
+static unsigned char *roles_for(int n) {
+  if (n <= ROLES_STATIC)
+    return roles_static;
+  if (n > roles_dyn_cap) {
+    unsigned char *grown = realloc(roles_dyn, (size_t)n);
+    if (!grown)
+      return NULL;
+    roles_dyn = grown;
+    roles_dyn_cap = n;
+  }
+  return roles_dyn;
+}
+
+static int is_word_char(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+         (c >= 'a' && c <= 'z') || c == '_';
+}
+
+void render_line_highlighted(const Language *lang, const char *line_buf,
+                             int px, int py, uint16_t bg, int col_off,
+                             int max_w) {
   int len = (int)strlen(line_buf);
   int i = 0;
   int draw_x = px - col_off * GFX_CHAR_W;
   int bracket_depth = 0; /* nesting depth for bracket-pair colourisation */
 
-  /* Pre-scan for SWI/SVC to render an inline hint */
-  long sys_num = -1;
-  int is_syscall = syntax_scan_swi(line_buf, len, &sys_num);
+  /* What each character is, as far as the line can show: what a character is
+     depends on those before it, never on those after its own word.  With
+     colouring off, or in plain text, there is nothing to ask. */
+  const unsigned char *roles = NULL;
+  if (lang->classify && g_settings.syntax_highlight) {
+    int n = col_off + max_w / GFX_CHAR_W + 1;
+    if (n > len)
+      n = len;
+    while (n < len && is_word_char(line_buf[n]))
+      n++; /* never half a word: it would be read as another */
+
+    unsigned char *buf = roles_for(n);
+    if (buf) {
+      lang->classify(line_buf, n, buf);
+      roles = buf;
+    }
+  }
 
 #define DRAWC(ch, fg)                                                          \
   do {                                                                         \
@@ -124,73 +130,23 @@ void render_line_highlighted(const char *line_buf, int px, int py, uint16_t bg,
   while (i < len) {
     char c = line_buf[i];
 
-    if (c == ';') {
-      while (i < len) {
-        DRAWC(line_buf[i], C_CMT);
-        i++;
-      }
-      break;
-    }
-
-    if (c == '"' || c == '\'') {
-      char delim = c;
-      DRAWC(c, C_STR);
+    if (!roles) {
+      DRAWC(c, C_FG);
       i++;
-      while (i < len && line_buf[i] != delim) {
-        DRAWC(line_buf[i], C_STR);
-        i++;
-      }
-      if (i < len) {
-        DRAWC(line_buf[i], C_STR);
-        i++;
-      }
       continue;
     }
 
-    /* Immediates: #... (named constants too) and any digit-led literal
-       (decimal, 0x hex, 0 octal, 0b binary). */
-    if (c == '#' || isdigit((unsigned char)c)) {
-      while (i < len && !isspace((unsigned char)line_buf[i]) &&
-             line_buf[i] != ',' && line_buf[i] != ']' && line_buf[i] != ')' &&
-             line_buf[i] != ';') {
-        DRAWC(line_buf[i], C_IMM);
-        i++;
-      }
-      continue;
-    }
-
-    if (isalpha((unsigned char)c) || c == '_') {
-      int start = i;
-      while (i < len &&
-             (isalnum((unsigned char)line_buf[i]) || line_buf[i] == '_'))
-        i++;
-      int wlen = i - start;
-
-      TokType t = TOK_OTHER;
-      if (syn_is_reg(line_buf + start, wlen))
-        t = TOK_REG;
-      else if (syn_is_mnem(line_buf + start, wlen))
-        t = TOK_MNEM;
-      else if (syn_is_shift(line_buf + start, wlen))
-        t = TOK_MNEM;
-      else if (syn_is_directive(line_buf + start, wlen))
-        t = TOK_DIR;
-      else if (start == 0 && syn_is_label_word(line_buf + start, wlen))
-        t = TOK_LABEL;
-
-      for (int j = start; j < i; j++) {
-        DRAWC(line_buf[j], tok_colour(t));
-      }
+    if (roles[i] != LANG_TEXT) {
+      DRAWC(c, role_colour(roles[i]));
+      i++;
       continue;
     }
 
     /* Bracket-pair colourisation: colour each bracket by nesting depth so a
        matching pair shares a colour.  Brackets inside strings and comments
-       are consumed by those branches above and never reach here, so only
-       code brackets are coloured.  Respects the syntax-highlight toggle. */
+       have those roles, so only code brackets are coloured. */
     if (c == '(' || c == '[' || c == '{') {
-      DRAWC(c, g_settings.syntax_highlight ? bracket_depth_color(bracket_depth)
-                                           : C_FG);
+      DRAWC(c, bracket_depth_color(bracket_depth));
       bracket_depth++;
       i++;
       continue;
@@ -198,8 +154,7 @@ void render_line_highlighted(const char *line_buf, int px, int py, uint16_t bg,
     if (c == ')' || c == ']' || c == '}') {
       if (bracket_depth > 0)
         bracket_depth--;
-      DRAWC(c, g_settings.syntax_highlight ? bracket_depth_color(bracket_depth)
-                                           : C_FG);
+      DRAWC(c, bracket_depth_color(bracket_depth));
       i++;
       continue;
     }
@@ -209,12 +164,10 @@ void render_line_highlighted(const char *line_buf, int px, int py, uint16_t bg,
   }
 
 done_line:
-  /* Render the inline syscall hint */
-  if (is_syscall) {
-    const char *sname = get_syscall_name(sys_num);
-    if (sname) {
-      char hint[64];
-      snprintf(hint, sizeof(hint), "  [%s]", sname);
+  /* The language's note on the line, after it */
+  if (lang->hint) {
+    char hint[64] = "  ";
+    if (lang->hint(line_buf, len, hint + 2, (int)sizeof(hint) - 2) > 0) {
       int h_i = 0;
       while (hint[h_i]) {
         if (draw_x >= px && draw_x + GFX_CHAR_W <= px + max_w) {
@@ -235,43 +188,4 @@ done_line:
       gfx_fillrect(fill_x, py, px + max_w - fill_x, GFX_FONT_H, bg);
   }
 #undef DRAWC
-}
-
-/* Scan a source line for a SWI/SVC instruction and parse its operand.
-   Handles a leading label token and an optional '#' prefix; the number
-   may be decimal or 0x hex (strtol base 0).  Returns 1 and stores the
-   syscall number on success. */
-int syntax_scan_swi(const char *line, int len, long *out_num) {
-  int i = 0;
-  while (i < len) {
-    while (i < len && (line[i] == ' ' || line[i] == '\t'))
-      i++;
-    if (i >= len || line[i] == ';')
-      break;
-
-    int start = i;
-    while (i < len && (isalnum((unsigned char)line[i]) || line[i] == '_'))
-      i++;
-    int tok_len = i - start;
-
-    if (tok_len == 3 && (strncaseeq(line + start, "swi", 3) ||
-                         strncaseeq(line + start, "svc", 3))) {
-      while (i < len && (line[i] == ' ' || line[i] == '\t'))
-        i++;
-      if (i < len && line[i] == '#')
-        i++;
-      if (i < len) {
-        char *end;
-        long v = strtol(line + i, &end, 0);
-        if (end != line + i) {
-          *out_num = v;
-          return 1;
-        }
-      }
-      return 0;
-    }
-    while (i < len && line[i] != ' ' && line[i] != '\t' && line[i] != ';')
-      i++;
-  }
-  return 0;
 }

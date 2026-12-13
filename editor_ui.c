@@ -20,6 +20,7 @@
 #include <libndls.h>
 
 #include "asmdb.h"
+#include "asmui.h"
 #include "editor_ui.h"
 #include "gfx.h"
 

@@ -13,11 +13,6 @@
 
 #include <stddef.h>
 
-/* Where nasm writes its JSON diagnostics for nStudio to read back (see
-   asmdiag.h for the contract).  Lives in the shared Ndless config directory,
-   which already holds nstudio.cfg. */
-#define NASMLINK_DIAG_FILE "/documents/ndless/nstudio_diag.json"
-
 /*
  * Where nasm will put the program it builds from `src`.
  *

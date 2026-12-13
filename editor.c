@@ -1,6 +1,6 @@
 /*
  * editor.c
- * ARM assembly text editor for TI-Nspire CX / CX II (Ndless)
+ * Text editor for TI-Nspire CX / CX II (Ndless)
  *
  * Architecture
  * ------------
@@ -10,18 +10,16 @@
  * A line-start table is rebuilt after every edit (cheap for files up to
  * a few thousand lines).
  *
- * Syntax highlighting lives in syntax.c and follows the nasm assembler
- * exactly (classification is driven by nasm's own optab.c tables).
- * Note the nasm label rule: a label is any valid identifier in column 0
- * (letter first) - there is NO trailing colon, and instructions must be
- * indented.
+ * The editor knows no language.  What depends on one - colouring, labels and
+ * includes, the reference windows, building - it asks of the language of the
+ * program being edited (lang.h), and a file no language claims is edited as
+ * plain text, without any of that.  ARM assembly as nasm reads it is the one
+ * language so far (lang_arm.c).
  *
- * Modal dialogs that only browse the static reference tables - the character
- * map and the instruction and syscall catalogs - live in editor_ui.c.  They
- * return a selection and know nothing about the buffer or the cursor, so
- * acting on what they return (and the read-only confirmation that implies)
- * happens here.  Dialogs that do read editor state, such as the cheat sheet
- * and the label browser, are still below.
+ * Modal dialogs that only show a list or a table - the character map, the
+ * label and reference lists - live in editor_ui.c.  They return a selection
+ * and know nothing about the buffer or the cursor, so acting on what they
+ * return (and the read-only confirmation that implies) happens here.
  */
 
 #include <ctype.h>
@@ -34,16 +32,14 @@
 #include <keys.h>
 #include <libndls.h>
 
-#include "asmdb.h"
 #include "asmdiag.h"
 #include "browser.h"
 #include "editor.h"
 #include "editor_ui.h"
 #include "fileio.h"
 #include "gapbuf.h"
-#include "nasmlink.h"
-#include "optab.h"
 #include "gfx.h"
+#include "lang.h"
 #include "project.h"
 #include "settings.h"
 #include "syntax.h"
@@ -185,7 +181,7 @@ static void jump_stack_clear(void) { g_jump_count = 0; }
  * ================================================================ */
 static int g_modified;
 static int g_saved; /* set once any save succeeds during this editor session */
-static int g_readonly; /* file opened read-only (not an asm source) */
+static int g_readonly; /* file opened read-only (it holds binary data) */
 static int g_crlf;     /* 0 = LF line endings, 1 = CRLF (write \r\n) */
 /* One-line transient message shown in the status bar (e.g. the first assemble
    error after a jump); "" when none.  Dismissed on the next keypress. */
@@ -206,6 +202,14 @@ static int g_status_off;
    see program_follow - so Ctrl+B builds its root, and labels and errors are
    found in all of its files, whichever of them is open. */
 static Project g_program;
+
+/* The language the program is written in, which its root's name decides
+   (lang.h): every file it includes is read as that language too.  Plain text
+   when no language claims the root.  Never NULL. */
+static const Language *g_lang = &lang_plain;
+
+/* Say that the program's language offers no such command. */
+static void not_offered(void);
 
 /* The root of the last successful build, and whether a file of that program
    has been edited since, i.e. the built program no longer matches the
@@ -303,38 +307,39 @@ static void diag_file_edited(void) {
   }
 }
 
-static int path_is_asm_source(const char *path);
-
-/* Is `path` to be edited as source: because its name says so, or because the
-   program includes it - an INCLUDEd file is read as source whatever it is
-   called. */
-static int path_is_program_source(const char *path) {
-  return path_is_asm_source(path) || project_find_file(&g_program, path) >= 0;
+/* Read `path` into the fresh buffer `g`.  Text has CRLF normalised to LF,
+   with *crlf recording the file's style so it round-trips on save.  A binary
+   file - told by its content, whatever it is called - is kept byte-exact, NUL
+   bytes included, so that it is not truncated and round-trips too; *binary
+   then says so, and it opens read-only. */
+static GbLoadResult load_file(const char *path, GapBuf *g, int *crlf,
+                              int *binary) {
+  return gb_load_file(g, path, GB_GUESS, crlf, binary);
 }
 
-/* Read `path` into the fresh buffer `g`.  An editable source has CRLF
-   normalised to LF, with *crlf recording the file's style so it round-trips
-   on save; anything else is kept byte-exact, NUL bytes included, so an
-   accidentally opened binary is not truncated and round-trips too. */
-static GbLoadResult load_file(const char *path, GapBuf *g, int *crlf,
-                              int as_source) {
-  return gb_load_file(g, path, as_source, crlf);
+/* Start an empty program in `lang`, read as that language reads files. */
+static void program_start(const Language *lang) {
+  g_lang = lang;
+  project_close(&g_program);
+  project_init(&g_program, lang_project(lang));
 }
 
 /*
  * Keep the program while the open file belongs to it; otherwise make the open
- * file the root of a new one (an untitled buffer has none).  A new program
- * starts without the previous one's diagnostics.  Returns 1 when the program
+ * file the root of a new one, in the language that claims it (an untitled
+ * buffer has no program, and the default language).  A new program starts
+ * without the previous one's diagnostics.  Returns 1 when the program
  * changed.
  */
 static int program_follow(void) {
   if (g_filepath[0] == '\0') {
-    if (!project_root(&g_program))
+    if (!project_root(&g_program) && g_lang == lang_default())
       return 0;
-    project_close(&g_program);
+    program_start(lang_default());
   } else if (project_find_file(&g_program, g_filepath) >= 0) {
     return 0;
   } else {
+    program_start(lang_for_path(g_filepath));
     project_open(&g_program, g_filepath);
   }
   diag_nav_reset();
@@ -392,31 +397,6 @@ static int save_file(const char *path) {
   return write_file_atomic(path, gapbuf_writer, NULL);
 }
 
-/* Does this filename look like an assembler source?
-   Matches ".<ext>.tns" or bare ".<ext>", the same rule the nasm
-   assembler applies to decide what it can build. */
-static int path_is_asm_source(const char *path) {
-  const char *base = strrchr(path, '/');
-  base = base ? base + 1 : path;
-  int nlen = (int)strlen(base);
-  int elen = (int)strlen(g_settings.asm_extension);
-  if (elen == 0)
-    return 1; /* no extension configured: treat everything as editable */
-
-  char suf[64];
-  snprintf(suf, sizeof(suf), ".%s.tns", g_settings.asm_extension);
-  int sl = (int)strlen(suf);
-  if (nlen >= sl && strcasecmp(base + nlen - sl, suf) == 0)
-    return 1;
-
-  snprintf(suf, sizeof(suf), ".%s", g_settings.asm_extension);
-  sl = (int)strlen(suf);
-  if (nlen >= sl && strcasecmp(base + nlen - sl, suf) == 0)
-    return 1;
-
-  return 0;
-}
-
 /* Ask before the first modification of a read-only file.
    Returns 1 if editing may proceed. */
 static int editor_confirm_rw(void) {
@@ -424,8 +404,8 @@ static int editor_confirm_rw(void) {
     return 1;
   static const char *body[] = {
       "This file was opened read-only because it",
-      "does not match your ASM source extension.",
-      "Enable editing anyway?"};
+      "holds binary data, which editing as text",
+      "may corrupt.  Enable editing anyway?"};
   if (gfx_window_confirm2("Read-only", body, 3, "Enable editing", "Cancel") ==
       0) {
     g_readonly = 0;
@@ -1211,7 +1191,8 @@ static void render_editor_core(void) {
 
     if (row < num_lines) {
       extract_line(row);
-      render_line_highlighted(line_scratch, EDIT_X, py, bg, scroll_col, EDIT_W);
+      render_line_highlighted(g_lang, line_scratch, EDIT_X, py, bg, scroll_col,
+                              EDIT_W);
     } else {
       gfx_fillrect(EDIT_X, py, EDIT_W, GFX_FONT_H, C_BG);
     }
@@ -1361,13 +1342,13 @@ static void render_all(void) {
 #define ACT_SEARCH (-38)
 #define ACT_REPLACE (-39)
 #define ACT_SEL_ALL (-40)
-#define ACT_CHEATSHEET (-41)
+#define ACT_HELP (-41)
 #define ACT_OPEN (-42)
 #define ACT_SAVE_AS (-43)
 #define ACT_GOTO_LINE (-44)
 #define ACT_GOTO_LABEL (-45)
-#define ACT_ASSEMBLE (-46)
-#define ACT_SYSCALL_CATALOG (-47)
+#define ACT_BUILD (-46)
+#define ACT_CATALOG2 (-47)
 #define ACT_BS_WORD (-48)
 #define ACT_DEL_WORD (-49)
 #define ACT_UNTAB (-50)
@@ -1402,7 +1383,7 @@ static int act_is_edit(int act) {
   case ACT_REPLACE:
   case ACT_CHARMAP:
   case ACT_CATALOG:
-  case ACT_SYSCALL_CATALOG:
+  case ACT_CATALOG2:
     return 1;
   default:
     return 0;
@@ -1422,7 +1403,7 @@ static int act_needs_write(int act) {
   case ACT_REDO:
   case ACT_CHARMAP:
   case ACT_CATALOG:
-  case ACT_SYSCALL_CATALOG:
+  case ACT_CATALOG2:
     return 0;
   default:
     return act_is_edit(act);
@@ -1540,7 +1521,7 @@ static int poll_key(void) {
   if (ctrl && isKeyPressed(KEY_NSPIRE_A))
     return ACT_SEL_ALL;
   if (ctrl && isKeyPressed(KEY_NSPIRE_B))
-    return ACT_ASSEMBLE;
+    return ACT_BUILD;
   if (ctrl && isKeyPressed(KEY_NSPIRE_N))
     return ACT_DIAG_NEXT;
   if (ctrl && isKeyPressed(KEY_NSPIRE_P))
@@ -1554,11 +1535,11 @@ static int poll_key(void) {
   if (ctrl && isKeyPressed(KEY_NSPIRE_E))
     return ACT_DIAG_PANEL;
   if (ctrl && isKeyPressed(KEY_NSPIRE_TRIG))
-    return ACT_CHEATSHEET;
+    return ACT_HELP;
 
   if (isKeyPressed(KEY_NSPIRE_CAT)) {
     if (shift)
-      return ACT_SYSCALL_CATALOG;
+      return ACT_CATALOG2;
     return ACT_CATALOG;
   }
 
@@ -2202,94 +2183,47 @@ static void do_select_all(void) {
   cursor_sync_pos();
 }
 
-static void editor_syscall_catalog(void) {
-  const SyscallInfo *sc = syscall_pick();
-  /* The picker is view-only; gate just the insertion so a read-only file can
-     be browsed and only prompts right before text is inserted. */
-  if (sc && editor_confirm_rw()) {
-    char buf[32];
-    /* Format Ndless extensions natively as hex for readability */
-    if (sc->num >= 0x200000) {
-      snprintf(buf, sizeof(buf), "swi #0x%X", sc->num);
-    } else {
-      snprintf(buf, sizeof(buf), "swi #%d", sc->num);
-    }
-    for (int i = 0; buf[i]; i++) {
-      do_insert_char(buf[i]);
-    }
-  }
+static void not_offered(void) {
+  snprintf(g_diag_status, sizeof(g_diag_status),
+           " Not available for this kind of file");
 }
 
 /* ================================================================
- * Cheat sheet
+ * Reference windows and help
  *
- * Works out what the cursor is on - a SWI/SVC number, or a word to look
- * up in the MnemInfo database (case-insensitive) - and hands the result
- * to the matching popup in editor_ui.c.  Deciding what is under the
- * cursor needs the buffer, so it happens here; drawing the popup does
- * not, so it happens there.
+ * What they show is the language's (lang.h); what is done with it - inserting
+ * the text chosen, working out what the cursor is on - needs the buffer, so
+ * it happens here.
  * ================================================================ */
 
-static void editor_cheatsheet(void) {
+/* Show the language's reference window number `which` and insert what was
+   chosen in it. */
+static void editor_catalog(int which) {
+  if (which >= g_lang->ncatalogs) {
+    not_offered();
+    return;
+  }
+
+  const char *text = g_lang->catalogs[which].pick();
+  /* The window is view-only; gate just the insertion so a read-only file can
+     be browsed and only prompts right before text is inserted. */
+  if (text && editor_confirm_rw()) {
+    for (const char *p = text; *p; p++)
+      do_insert_char(*p);
+  }
+}
+
+/* Show the language's help on what the cursor is on. */
+static void editor_help(void) {
+  if (!g_lang->help) {
+    not_offered();
+    return;
+  }
   if (cursor_row >= num_lines)
     return;
   extract_line(cursor_row);
-  const char *line = line_scratch;
-  int len = (int)strlen(line);
-
-  /* Check for SWI/SVC instructions on the current line */
-  long sys_num = -1;
-  int is_syscall = syntax_scan_swi(line, len, &sys_num);
-
-  /* Show syscall description if found */
-  if (is_syscall) {
-    for (int s = 0; s < g_nsyscalls; s++) {
-      if (db_syscalls[s].num == sys_num) {
-        syscall_show_desc(&db_syscalls[s]);
-        return;
-      }
-    }
-    char msg[64];
-    snprintf(msg, sizeof(msg), "Syscall %ld (0x%lX) not in catalog.", sys_num,
-             sys_num);
-    const char *body[] = {msg};
-    gfx_window_alert("Unknown Syscall", body, 1, "OK");
-    return;
-  }
-
-  /* Standard ARM instruction lookup based on cursor position */
-  int col = cursor_col;
-  if (col > len)
-    col = len;
-  int ws = col;
-  while (ws > 0 &&
-         (isalnum((unsigned char)line[ws - 1]) || line[ws - 1] == '_'))
-    ws--;
-  int we = col;
-  while (we < len && (isalnum((unsigned char)line[we]) || line[we] == '_'))
-    we++;
-  int wlen = we - ws;
-
-  if (wlen == 0) {
-    const char *body[] = {"No instruction found under the cursor.",
-                          "Place cursor on a mnemonic and try again."};
-    gfx_window_alert("Cheat Sheet", body, 2, "OK");
-    return;
-  }
-
-  const MnemInfo *mi = cheatsheet_lookup(line + ws, wlen);
-  if (!mi) {
-    char msg[80];
-    snprintf(msg, sizeof(msg), "'%.*s' is not a known ARM instruction.",
-             wlen > 32 ? 32 : wlen, line + ws);
-    const char *body[] = {msg};
-    gfx_window_alert("Cheat Sheet", body, 1, "OK");
-    return;
-  }
-
-  mnem_show_desc(mi);
+  g_lang->help(line_scratch, (int)strlen(line_scratch), cursor_col);
 }
-
 
 /* ================================================================
  * File operations: Open and Save As
@@ -2313,13 +2247,9 @@ static int editor_switch_to(const char *path) {
   strncpy(newpath, path, sizeof(newpath) - 1);
   newpath[sizeof(newpath) - 1] = '\0';
 
-  /* asked before the switch, while the program is still the one it may
-     belong to */
-  int as_source = path_is_program_source(newpath);
-
   GapBuf nb;
-  int crlf;
-  if (load_file(newpath, &nb, &crlf, as_source) == GB_LOAD_FAILED) {
+  int crlf, binary;
+  if (load_file(newpath, &nb, &crlf, &binary) == GB_LOAD_FAILED) {
     gb_free(&nb);
     load_failed_alert(newpath);
     return 0;
@@ -2342,7 +2272,7 @@ static int editor_switch_to(const char *path) {
   sel_active = 0;
   undo_forget();
   g_modified = 0;
-  g_readonly = !as_source;
+  g_readonly = binary;
   g_diag_edit_done = 0; /* a new visit: its first edit drops its diagnostics */
   program_follow();
   /* The jump trail is deliberately not cleared here: it records the file each
@@ -2550,18 +2480,24 @@ static const char *program_noun(void) {
  *
  * A label is looked for in the open file first - its buffer, unsaved edits
  * and all - then in the program's other files, through the index
- * (project.h).  What defines one is asmlang_label_def, the rule the index and
- * the highlighter use too.  The list UI lives in editor_ui.c.
+ * (project.h).  What defines one is the language's rule, which the index
+ * uses too.  The list UI lives in editor_ui.c.
  * ================================================================ */
 
+/* The label `line` defines in the program's language: copied into `out`,
+   returning its length, or 0 when it defines none. */
+static int line_label(const char *line, char *out, int outsz) {
+  return lang_project(g_lang)->symbol_def(line, out, outsz);
+}
+
 /* Line (0-based) of the open file's definition of `name`, or -1.
-   Case-sensitive, as nasm's own label lookup is: "LOOP" does not refer to
-   "loop", and saying it does would contradict the assembler. */
+   Case-sensitive, as the program index is: for nasm, "LOOP" does not refer
+   to "loop", and saying it does would contradict the assembler. */
 static int buffer_label_line(const char *name) {
   char found[MAX_LABEL_LEN];
   for (int row = 0; row < num_lines; row++) {
     extract_line(row);
-    if (asmlang_label_def(line_scratch, found, sizeof(found)) &&
+    if (line_label(line_scratch, found, sizeof(found)) &&
         strcmp(found, name) == 0)
       return row;
   }
@@ -2572,13 +2508,18 @@ static int buffer_label_line(const char *name) {
    first, then the other files' in include order.  Returns 1 if the cursor
    moved. */
 static int editor_label_browser(void) {
+  if (!g_lang->project) {
+    not_offered();
+    return 0;
+  }
+
   int here = project_find_file(&g_program, g_filepath);
   char found[MAX_LABEL_LEN];
 
   int nhere = 0;
   for (int row = 0; row < num_lines; row++) {
     extract_line(row);
-    if (asmlang_label_def(line_scratch, found, sizeof(found)))
+    if (line_label(line_scratch, found, sizeof(found)))
       nhere++;
   }
   int n = nhere;
@@ -2604,7 +2545,7 @@ static int editor_label_browser(void) {
   int k = 0;
   for (int row = 0; row < num_lines && k < nhere; row++) {
     extract_line(row);
-    if (asmlang_label_def(line_scratch, labels[k].name, MAX_LABEL_LEN)) {
+    if (line_label(line_scratch, labels[k].name, MAX_LABEL_LEN)) {
       labels[k].line = row;
       labels[k].where = NULL;
       files[k++] = here;
@@ -2646,23 +2587,11 @@ static int editor_label_browser(void) {
 }
 
 /* ================================================================
- * Jump to label under cursor (for branch instructions)
- *
- * Called when the user presses ctrl+Enter while the cursor is on a
- * line whose first non-space token is a branch mnemonic
- * (B, BL, BX, BLX and their condition-code variants).
- *
- * If the target label is found the cursor jumps to it.
- * If the line is not a branch, or no label operand is found,
- * or the label does not exist, an appropriate error popup is shown.
- * ================================================================ */
-
-
-/* ================================================================
  * Follow an INCLUDE
  *
- * The directive is read and its file resolved exactly as nasm does - see
- * nasmlink.h - so the file opened here is the one nasm assembles.
+ * The directive is read and its file resolved by the language's rules (for
+ * ARM, exactly as nasm does - see nasmlink.h), so the file opened here is the
+ * one that gets built.
  * ================================================================ */
 
 static void diag_jump_to_nav(int nav_pos, int may_open);
@@ -2674,7 +2603,8 @@ static void diag_jump_to_nav(int nav_pos, int may_open);
 static int editor_follow_include(void) {
   char operand[256];
   extract_line(cursor_row);
-  if (nasmlink_include_operand(line_scratch, operand, sizeof(operand)) == 0)
+  if (lang_project(g_lang)->include_operand(line_scratch, operand,
+                                            sizeof(operand)) == 0)
     return 0;
 
   if (g_diag_cur >= 0 && g_diag_cur < g_diag_nav_count && !g_diag_gap) {
@@ -2689,7 +2619,8 @@ static int editor_follow_include(void) {
   }
 
   char path[1024];
-  if (!nasmlink_resolve_include(g_filepath, operand, path, sizeof(path))) {
+  if (!lang_project(g_lang)->resolve_include(g_filepath, operand, path,
+                                             sizeof(path))) {
     static const char *body[] = {"That include path is too long to open."};
     gfx_window_alert("Follow Include", body, 1, "OK");
     return 1;
@@ -2699,8 +2630,8 @@ static int editor_follow_include(void) {
   if (stat(path, &st) != 0) {
     char l1[sizeof(path) + 16]; /* the dialog clips it to the window */
     snprintf(l1, sizeof(l1), "Not found: %s", path);
-    const char *body[] = {l1, "INCLUDE is resolved next to this file,",
-                          "and the name must include its extension."};
+    const char *body[] = {l1, "It is looked for next to this file,",
+                          "under exactly the name written."};
     gfx_window_alert("Follow Include", body, 3, "OK");
     return 1;
   }
@@ -2773,68 +2704,43 @@ static int jump_to_label_named(const char *name) {
 /*
  * Go to the definition of a label (Ctrl+Enter).
  *
- * On a branch instruction the target is its operand, so the cursor can sit
- * anywhere on the line - that is how this has always worked.  Anywhere else
- * the identifier under the cursor is used, which makes the shortcut useful on
- * an operand of any instruction, not only B/BL/BX.
+ * On a line the language says jumps somewhere (a branch instruction) the
+ * target is what it jumps to, so the cursor can sit anywhere on the line -
+ * that is how this has always worked.  Anywhere else the identifier under the
+ * cursor is used, which makes the shortcut useful on an operand of any
+ * instruction.
  */
 static void editor_jump_to_label(void) {
+  if (!g_lang->project) {
+    not_offered();
+    return;
+  }
+
   /* An INCLUDE line refers to a file rather than a label, and following it is
      the same gesture, so Ctrl+Enter opens it. */
   if (editor_follow_include())
     return;
 
-  extract_line(cursor_row);
-  const char *line = line_scratch;
-  int len = (int)strlen(line);
-
-  int i = 0;
-  while (i < len && (line[i] == ' ' || line[i] == '\t'))
-    i++;
-  int mstart = i;
-  while (i < len && (isalnum((unsigned char)line[i]) || line[i] == '_'))
-    i++;
-  int mlen = i - mstart;
-
   char name[MAX_LABEL_LEN];
-  int nlen = 0;
+  const char *why[LANG_WHY_LINES] = {NULL};
+  int found = LANG_JUMP_NONE;
 
-  if (mlen > 0 && is_branch_base(line + mstart, mlen)) {
-    /* Branch line: follow its operand. */
-    while (i < len && (line[i] == ' ' || line[i] == '\t'))
-      i++;
-    int ostart = i;
-    while (i < len && line[i] != ' ' && line[i] != '\t' && line[i] != ',' &&
-           line[i] != ';')
-      i++;
-    int olen = i - ostart;
+  extract_line(cursor_row);
+  if (g_lang->jump_target)
+    found = g_lang->jump_target(line_scratch, name, sizeof(name), why);
 
-    if (olen == 0) {
-      static const char *body[] = {
-          "No operand found on this branch instruction."};
-      gfx_window_alert("No Operand", body, 1, "OK");
-      return;
-    }
-    if (olen >= MAX_LABEL_LEN)
-      olen = MAX_LABEL_LEN - 1;
-    memcpy(name, line + ostart, (size_t)olen);
-    name[olen] = '\0';
-    nlen = olen;
-
-    if (syn_is_reg(name, nlen)) {
-      static const char *body[] = {"This branch uses a register operand,",
-                                   "not a label, cannot jump to definition."};
-      gfx_window_alert("Register Branch", body, 2, "OK");
-      return;
-    }
-  } else {
-    nlen = word_under_cursor(name, sizeof(name));
-    if (nlen == 0) {
-      static const char *body[] = {"Place the cursor on a label name,",
-                                   "or on a B/BL/BX line, and try again."};
-      gfx_window_alert("Go to Definition", body, 2, "OK");
-      return;
-    }
+  if (found == LANG_JUMP_WHY) {
+    int n = 0;
+    while (n < LANG_WHY_LINES && why[n])
+      n++;
+    gfx_window_alert("Go to Definition", why, n, "OK");
+    return;
+  }
+  if (found == LANG_JUMP_NONE && word_under_cursor(name, sizeof(name)) == 0) {
+    static const char *body[] = {"Place the cursor on a label name,",
+                                 "or on a line that jumps to one."};
+    gfx_window_alert("Go to Definition", body, 2, "OK");
+    return;
   }
 
   if (jump_to_label_named(name) == 0) {
@@ -2890,7 +2796,7 @@ static void editor_jump_back(void) {
  *
  * Every mention of a label in the program, wherever it appears as a whole
  * identifier - branch targets, operands, EQU right-hand sides: the open file
- * from its buffer, the others from disk.  The rule is asmlang_mentions,
+ * from its buffer, the others from disk.  The rule is the language's,
  * case-sensitive and word-bounded like nasm's labels, so a label named "loop"
  * is found neither inside "loopback" nor as "LOOP".
  * ================================================================ */
@@ -2937,6 +2843,11 @@ static int refs_add_from_file(void *ctx, int file, int line, const char *text) {
 
 /* List every mention of the label under the cursor in the program (Ctrl+U). */
 static void editor_find_refs(void) {
+  if (!g_lang->project) {
+    not_offered();
+    return;
+  }
+
   char name[MAX_LABEL_LEN];
   if (word_under_cursor(name, sizeof(name)) == 0) {
     static const char *body[] = {"Place the cursor on a label name",
@@ -2958,7 +2869,7 @@ static void editor_find_refs(void) {
 
   for (int row = 0; row < num_lines; row++) {
     extract_line(row);
-    if (asmlang_mentions(line_scratch, name) &&
+    if (lang_project(g_lang)->mentions(line_scratch, name) &&
         !refs_add(&r, -1, row, line_scratch))
       break;
   }
@@ -3020,38 +2931,118 @@ static void editor_find_refs(void) {
  * Vertical popup menu
  * ================================================================ */
 
+/* What a menu entry does: the ACT_ code of the key that does the same, or one
+   of these for what has no key. */
+#define MENU_SEPARATOR 0
+#define MENU_LINE_ENDING (-100)
+#define MENU_CLOSE (-101)
+#define MENU_PREFERENCES (-102)
+
+#define MENU_MAX 6
+#define MENU_MAX_ITEMS 10
+
 typedef struct {
   const char *label;
-  const char **items;
+  const char *items[MENU_MAX_ITEMS];
+  int cmds[MENU_MAX_ITEMS];
   int nitems;
 } MenuDef;
 
-/* Updated to reflect the current line-ending mode before the menu opens. */
-static char menu_le_label[28] = "Line Ending: LF";
-static const char *menu_file_items[] = {
-    "Save (Ctrl+S)", "Save As (Ctrl+Shift+S)", "Open (Ctrl+O)", "---",
-    menu_le_label,   "---",                    "Close"};
-static const char *menu_edit_items[] = {
-    "Undo (Ctrl+Z)",       "Redo (Ctrl+Y)", "---",
-    "Cut (Ctrl+X)",        "Copy (Ctrl+C)", "Paste (Ctrl+V)",
-    "Select All (Ctrl+A)", "---",           "Search (Ctrl+F)",
-    "Replace (Ctrl+H)"};
-static const char *menu_nav_items[] = {
-    "Go to Line (Ctrl+G)", "Go to Label (Ctrl+L)", "File Top", "File Bottom"};
-static const char *menu_view_items[] = {
-    "ARM Catalog", "Ndless Syscalls (Shift+Cat)", "Label Browser",
-    "Instruction Help (Ctrl+Trig)"};
-static const char *menu_settings_items[] = {"Preferences"};
-/* Names what Ctrl+B builds when that is not the open file (menu_run). */
-static char menu_asm_label[64] = "Assemble (Ctrl+B)";
-static const char *menu_assemble_items[] = {menu_asm_label};
+/* Rebuilt each time the menu opens (menus_build): what it offers depends on
+   the program's language. */
+static MenuDef g_menus[MENU_MAX];
+static int g_nmenus;
 
-static const MenuDef g_menus[] = {
-    {"File", menu_file_items, 7},         {"Edit", menu_edit_items, 10},
-    {"Navigate", menu_nav_items, 4},      {"View", menu_view_items, 4},
-    {"Assemble", menu_assemble_items, 1}, {"Settings", menu_settings_items, 1},
-};
-#define NMENU ((int)(sizeof(g_menus) / sizeof(g_menus[0])))
+static const char *build_target(void);
+
+static MenuDef *menu_new(const char *label) {
+  MenuDef *m = &g_menus[g_nmenus++];
+  m->label = label;
+  m->nitems = 0;
+  return m;
+}
+
+static void menu_add(MenuDef *m, const char *item, int cmd) {
+  if (m->nitems < MENU_MAX_ITEMS) {
+    m->items[m->nitems] = item;
+    m->cmds[m->nitems++] = cmd;
+  }
+}
+
+/* The menus for the program as it is now: the editor's own entries, and
+   those the language has something behind.  Entries are named after what the
+   language calls them, with the editor's key for them. */
+static void menus_build(void) {
+  static char le_label[28], catalog2_label[48], help_label[48],
+      build_label[64];
+
+  g_nmenus = 0;
+
+  MenuDef *m = menu_new("File");
+  snprintf(le_label, sizeof(le_label), "Line Ending: %s",
+           g_crlf ? "CRLF" : "LF");
+  menu_add(m, "Save (Ctrl+S)", ACT_SAVE);
+  menu_add(m, "Save As (Ctrl+Shift+S)", ACT_SAVE_AS);
+  menu_add(m, "Open (Ctrl+O)", ACT_OPEN);
+  menu_add(m, "---", MENU_SEPARATOR);
+  menu_add(m, le_label, MENU_LINE_ENDING);
+  menu_add(m, "---", MENU_SEPARATOR);
+  menu_add(m, "Close", MENU_CLOSE);
+
+  m = menu_new("Edit");
+  menu_add(m, "Undo (Ctrl+Z)", ACT_UNDO);
+  menu_add(m, "Redo (Ctrl+Y)", ACT_REDO);
+  menu_add(m, "---", MENU_SEPARATOR);
+  menu_add(m, "Cut (Ctrl+X)", ACT_CUT);
+  menu_add(m, "Copy (Ctrl+C)", ACT_COPY);
+  menu_add(m, "Paste (Ctrl+V)", ACT_PASTE);
+  menu_add(m, "Select All (Ctrl+A)", ACT_SEL_ALL);
+  menu_add(m, "---", MENU_SEPARATOR);
+  menu_add(m, "Search (Ctrl+F)", ACT_SEARCH);
+  menu_add(m, "Replace (Ctrl+H)", ACT_REPLACE);
+
+  m = menu_new("Navigate");
+  menu_add(m, "Go to Line (Ctrl+G)", ACT_GOTO_LINE);
+  if (g_lang->project)
+    menu_add(m, "Go to Label (Ctrl+L)", ACT_GOTO_LABEL);
+  menu_add(m, "File Top", ACT_FILE_TOP);
+  menu_add(m, "File Bottom", ACT_FILE_BOT);
+
+  if (g_lang->ncatalogs > 0 || g_lang->project || g_lang->help) {
+    m = menu_new("View");
+    if (g_lang->ncatalogs > 0)
+      menu_add(m, g_lang->catalogs[0].label, ACT_CATALOG);
+    if (g_lang->ncatalogs > 1) {
+      snprintf(catalog2_label, sizeof(catalog2_label), "%s (Shift+Cat)",
+               g_lang->catalogs[1].label);
+      menu_add(m, catalog2_label, ACT_CATALOG2);
+    }
+    if (g_lang->project)
+      menu_add(m, "Label Browser", ACT_GOTO_LABEL);
+    if (g_lang->help) {
+      snprintf(help_label, sizeof(help_label), "%s (Ctrl+Trig)",
+               g_lang->help_label);
+      menu_add(m, help_label, ACT_HELP);
+    }
+  }
+
+  if (g_lang->build) {
+    /* Names what Ctrl+B builds when that is not the open file. */
+    const char *verb = g_lang->build->verb;
+    const char *target = build_target();
+    if (target[0] && !asmdiag_same_file(target, g_filepath))
+      snprintf(build_label, sizeof(build_label), "%s %.20s (Ctrl+B)", verb,
+               asmdiag_base_name(target));
+    else
+      snprintf(build_label, sizeof(build_label), "%s (Ctrl+B)", verb);
+
+    m = menu_new(verb);
+    menu_add(m, build_label, ACT_BUILD);
+  }
+
+  m = menu_new("Settings");
+  menu_add(m, "Preferences", MENU_PREFERENCES);
+}
 
 #define MENU_ROW_H 10
 #define MENU_PAD_X 4
@@ -3092,7 +3083,7 @@ static void menu_draw_panel(int px, int py, int pw, const char **items,
 
 static int menu_toplevel_w(void) {
   int maxlen = 0;
-  for (int i = 0; i < NMENU; i++) {
+  for (int i = 0; i < g_nmenus; i++) {
     int l = (int)strlen(g_menus[i].label);
     if (l > maxlen)
       maxlen = l;
@@ -3115,12 +3106,12 @@ static void menu_draw(int top_sel, int sub_sel, int in_sub) {
 
   int lw = menu_toplevel_w();
 
-  const char *top_labels[NMENU];
-  for (int i = 0; i < NMENU; i++)
+  const char *top_labels[MENU_MAX];
+  for (int i = 0; i < g_nmenus; i++)
     top_labels[i] = g_menus[i].label;
 
-  menu_draw_panel(MENU_ORIGIN_X, MENU_ORIGIN_Y, lw, top_labels, NMENU, top_sel,
-                  !in_sub);
+  menu_draw_panel(MENU_ORIGIN_X, MENU_ORIGIN_Y, lw, top_labels, g_nmenus,
+                  top_sel, !in_sub);
 
   {
     int ry = MENU_ORIGIN_Y + 1 + top_sel * MENU_ROW_H;
@@ -3142,10 +3133,12 @@ static void menu_draw(int top_sel, int sub_sel, int in_sub) {
 }
 
 /* ================================================================
- * Assemble current file via nasm
+ * Build the program with its language's tool
  *
- * The command line, the diagnostics file and the name of the program nasm
- * builds are nasmlink's; this is the editor's half of the exchange.
+ * The tool, its command line and the name of the program it builds are the
+ * language's (lang.h; for ARM, nasm's - see nasmlink.h); this is the editor's
+ * half of the exchange, which is the same for any tool that writes a results
+ * report (asmdiag.h).
  * ================================================================ */
 
 /* Hand the calculator over to `path` and take the screen back afterwards.
@@ -3280,10 +3273,10 @@ static int editor_load_diagnostics(AsmReport *rep) {
        went, so a failed one is not taken for a success, but there is nothing
        to navigate. */
     static AsmDiag unkept;
-    return asmdiag_parse_report(NASMLINK_DIAG_FILE, rep, &unkept, 1);
+    return asmdiag_parse_report(LANG_REPORT_FILE, rep, &unkept, 1);
   }
 
-  int n = asmdiag_parse_report(NASMLINK_DIAG_FILE, rep, g_diags, ASMDIAG_MAX);
+  int n = asmdiag_parse_report(LANG_REPORT_FILE, rep, g_diags, ASMDIAG_MAX);
   if (n <= 0) {
     diag_nav_reset();
     return n;
@@ -3618,51 +3611,65 @@ static void editor_diag_panel(void) {
   diag_jump_to_nav(sel, 1);
 }
 
-/* Say what an assemble that did not succeed came to.  Errors with diagnostics
+/* `word` with its first letter in lower case, for the middle of a sentence. */
+static const char *lower_first(const char *word, char *buf, int bufsz) {
+  snprintf(buf, (size_t)bufsz, "%s", word);
+  buf[0] = (char)tolower((unsigned char)buf[0]);
+  return buf;
+}
+
+/* Say what a build that did not succeed came to.  Errors with diagnostics
    were already jumped to by editor_load_diagnostics; every other outcome has
    nothing to jump to, so it is explained instead of passing in silence. */
-static void editor_report_build(AsmBuildOutcome outcome, int status) {
+static void editor_report_build(const LangBuild *b, AsmBuildOutcome outcome,
+                                int status) {
+  char first[96], word[32];
+
   switch (outcome) {
   case ASMBUILD_NOT_STARTED: {
-    static const char *body[] = {"nasm could not be started.",
-                                 "Check the path in Settings > Preferences,",
-                                 "or free some memory."};
-    gfx_window_alert("Assemble", body, 3, "OK");
+    snprintf(first, sizeof(first), "%s could not be started.", b->tool);
+    const char *body[] = {first, "Check the path in Settings > Preferences,",
+                          "or free some memory."};
+    gfx_window_alert(b->verb, body, 3, "OK");
     break;
   }
   case ASMBUILD_NO_REPORT: {
-    static const char *body[] = {"nasm could not write its report to",
-                                 NASMLINK_DIAG_FILE,
-                                 "so the result of the build is unknown."};
-    gfx_window_alert("Assemble", body, 3, "OK");
+    snprintf(first, sizeof(first), "%s could not write its report to",
+             b->tool);
+    const char *body[] = {first, LANG_REPORT_FILE,
+                          "so the result of the build is unknown."};
+    gfx_window_alert(b->verb, body, 3, "OK");
     break;
   }
   case ASMBUILD_REFUSED: {
-    static const char *body[] = {"nasm will not build this file: its",
-                                 "program would replace the source.",
-                                 "Rename it, e.g. name.asm.tns."};
-    gfx_window_alert("Assemble", body, 3, "OK");
+    snprintf(first, sizeof(first), "%s will not build this file: its",
+             b->tool);
+    const char *body[] = {first, "program would replace the source.",
+                          "Rename the source so that they differ."};
+    gfx_window_alert(b->verb, body, 3, "OK");
     break;
   }
   case ASMBUILD_DECLINED: /* Ndless has already said why */
-    snprintf(g_diag_status, sizeof(g_diag_status), " nasm did not run");
+    snprintf(g_diag_status, sizeof(g_diag_status), " %s did not run", b->tool);
     break;
-  case ASMBUILD_NOT_RUN: /* cancelled in nasm, or nasm 1.2 refused and said so */
-    snprintf(g_diag_status, sizeof(g_diag_status), " Nothing was assembled");
+  case ASMBUILD_NOT_RUN: /* cancelled in the tool, or it refused and said so */
+    snprintf(g_diag_status, sizeof(g_diag_status), " Nothing was %s",
+             lower_first(b->done, word, sizeof(word)));
     break;
   case ASMBUILD_FAILED:
     snprintf(g_diag_status, sizeof(g_diag_status),
-             " Assembly failed (nasm status %d), no details", status);
+             " %s failed (%s status %d), no details", b->noun, b->tool,
+             status);
     break;
   case ASMBUILD_UNKNOWN:
-    snprintf(g_diag_status, sizeof(g_diag_status),
-             " No report from nasm (error navigation needs 1.2+)");
+    snprintf(g_diag_status, sizeof(g_diag_status), " No report from %s%s",
+             b->tool, b->no_report_note ? b->no_report_note : "");
     break;
   case ASMBUILD_ERRORS:
     /* jumped to already - unless there was no memory to keep them */
     if (g_diag_nav_count == 0)
       snprintf(g_diag_status, sizeof(g_diag_status),
-               " Assembly failed; not enough memory to list its errors");
+               " %s failed; not enough memory to list its errors", b->noun);
     break;
   case ASMBUILD_OK:
     break;
@@ -3670,45 +3677,64 @@ static void editor_report_build(AsmBuildOutcome outcome, int status) {
 }
 
 /* What Ctrl+B builds and Ctrl+R runs: the program's root, whichever of its
-   files is open - an included file cannot be assembled alone. */
+   files is open - an included file cannot be built alone. */
 static const char *build_target(void) {
   const char *root = project_root(&g_program);
   return root ? root : g_filepath;
 }
 
-static void editor_assemble(void) {
-  if (g_settings.nasm_path[0] == '\0') {
-    static const char *body[] = {
-        "No nasm executable path is set.",
-        "Please configure it in Settings > Preferences."};
-    gfx_window_alert("Assemble", body, 2, "OK");
+/* Build the program (Ctrl+B) and, when it built, offer to run it. */
+static void editor_build(void) {
+  const LangBuild *b = g_lang->build;
+  if (!b) {
+    not_offered();
+    return;
+  }
+
+  char first[96], word[32];
+
+  if (b->tool_path()[0] == '\0') {
+    snprintf(first, sizeof(first), "No %s executable path is set.", b->tool);
+    const char *body[] = {first,
+                          "Please configure it in Settings > Preferences."};
+    gfx_window_alert(b->verb, body, 2, "OK");
     return;
   }
 
   {
     struct stat st;
-    if (stat(g_settings.nasm_path, &st) != 0) {
-      static const char *body[] = {
-          "The configured nasm executable was not found.",
-          "Check the path in Settings > Preferences."};
-      gfx_window_alert("Assemble", body, 2, "OK");
+    if (stat(b->tool_path(), &st) != 0) {
+      snprintf(first, sizeof(first),
+               "The configured %s executable was not found.", b->tool);
+      const char *body[] = {first,
+                            "Check the path in Settings > Preferences."};
+      gfx_window_alert(b->verb, body, 2, "OK");
       return;
     }
   }
 
   if (g_filepath[0] == '\0') {
-    static const char *body[] = {"The file has not been saved yet.",
-                                 "Save it now before assembling."};
-    int choice = gfx_window_confirm2("Assemble", body, 2, "Save Now", "Cancel");
+    snprintf(first, sizeof(first), "Save it now before %s.",
+             lower_first(b->doing, word, sizeof(word)));
+    const char *body[] = {"The file has not been saved yet.", first};
+    int choice = gfx_window_confirm2(b->verb, body, 2, "Save Now", "Cancel");
     if (choice != 0)
       return;
     if (!editor_save_as())
       return; /* User cancelled the Save As dialog */
+
+    /* Under its name the file may be in another language, or in none. */
+    if (g_lang->build != b) {
+      not_offered();
+      return;
+    }
   } else if (g_modified) {
-    static const char *body[] = {"The file has unsaved changes.",
-                                 "Save before assembling?"};
-    int choice =
-        gfx_window_confirm2("Assemble", body, 2, "Save & Assemble", "Cancel");
+    char save_and[48];
+    snprintf(first, sizeof(first), "Save before %s?",
+             lower_first(b->doing, word, sizeof(word)));
+    snprintf(save_and, sizeof(save_and), "Save & %s", b->verb);
+    const char *body[] = {"The file has unsaved changes.", first};
+    int choice = gfx_window_confirm2(b->verb, body, 2, save_and, "Cancel");
     if (choice != 0)
       return;
     if (!editor_do_save())
@@ -3716,55 +3742,50 @@ static void editor_assemble(void) {
   }
 
   /* Built: the program's root, whichever of its files is open.  Copied, as
-     the program may be re-read before nasm runs. */
+     the program may be re-read before the tool runs. */
   char target[sizeof(g_filepath)];
   snprintf(target, sizeof(target), "%s", build_target());
 
-  /* nasm is told not to ask anything (--no-ui), so what it would have asked
-     is asked here: whether a file that does not look like a source is to be
-     built after all, by the rule nasm applies... */
-  if (!path_is_asm_source(target)) {
-    static const char *body[] = {"This file does not match your ASM",
-                                 "extension, so it may not be a source.",
-                                 "Assemble it anyway?"};
-    if (gfx_window_confirm2("Assemble", body, 3, "Assemble", "Cancel") != 0)
-      return;
+  /* The tool is told not to ask anything, so what it would have asked is
+     asked here: in which format to build, unless Preferences already says. */
+  const char *format = NULL;
+  if (b->nformats > 0) {
+    int fmt = b->format ? b->format() : -1;
+    if (fmt < 0 || fmt >= b->nformats) {
+      /* (a dialog has two buttons: the first two formats are offered) */
+      fmt = b->nformats < 2
+                ? 0
+                : gfx_window_confirm2("Output Format",
+                                      (const char **)b->format_help,
+                                      b->nformat_help, b->formats[0].name,
+                                      b->formats[1].name);
+      if (fmt < 0)
+        return;
+    }
+    format = b->formats[fmt].id;
   }
 
-  /* ...and in which format, unless Preferences already says. */
-  static const char *const formats[] = {"zehn", "prg"};
-  int fmt = g_settings.build_format;
-  if (fmt < 0 || fmt > 1) {
-    static const char *body[] = {"Zehn: runs natively on every model.",
-                                 "PRG: legacy; a CX II runs it in",
-                                 "compatibility mode."};
-    fmt = gfx_window_confirm2("Output Format", body, 3, "Zehn", "PRG");
-    if (fmt < 0)
-      return;
-  }
-
-  /* The command line nasm is given (see nasmlink.h).  Static rather than on
-     the stack: nl_exec runs nasm on this very stack, below this frame. */
-  static NasmInvocation inv;
-  if (!nasmlink_invocation(&inv, target, g_settings.nasm_args,
-                           NASMLINK_DIAG_FILE, formats[fmt],
-                           gfx_framebuffer())) {
-    static const char *body[] = {"The file's path is too long",
-                                 "to pass to nasm."};
-    gfx_window_alert("Assemble", body, 2, "OK");
+  /* The command line the tool is given. */
+  char **argv;
+  int argc =
+      b->command(target, format, LANG_REPORT_FILE, gfx_framebuffer(), &argv);
+  if (argc == 0) {
+    snprintf(first, sizeof(first), "to pass to %s.", b->tool);
+    const char *body[] = {"The file's path is too long", first};
+    gfx_window_alert(b->verb, body, 2, "OK");
     return;
   }
 
-  /* Clear any stale diagnostics from a previous run so a cancelled assemble
-     (which never rewrites the file) is never mistaken for this run. */
-  remove(NASMLINK_DIAG_FILE);
+  /* Clear any stale report from a previous run so a cancelled build (which
+     never rewrites the file) is never mistaken for this run. */
+  remove(LANG_REPORT_FILE);
 
-  /* nasm leaves the screen alone, so this stays up while it works. */
-  snprintf(g_diag_status, sizeof(g_diag_status), " Assembling %s...",
+  /* The tool leaves the screen alone, so this stays up while it works. */
+  snprintf(g_diag_status, sizeof(g_diag_status), " %s %s...", b->doing,
            asmdiag_base_name(target));
   render_all();
 
-  int status = nl_exec(g_settings.nasm_path, inv.argc, inv.argv);
+  int status = nl_exec(b->tool_path(), argc, argv);
   /*
    * nl_exec returns after the child exits (or immediately if it could not
    * be launched).  The child may have re-initialised or restored the LCD
@@ -3773,19 +3794,19 @@ static void editor_assemble(void) {
   gfx_reinit();
   g_diag_status[0] = '\0';
 
-  /* Read nasm's report and jump to the first error in this file.  Static,
-     like inv: this frame's size is stack nasm does not get. */
+  /* Read the tool's report and jump to the first error in this file.
+     Static: this frame's size is stack the tool does not get. */
   static AsmReport rep;
   int ndiag = editor_load_diagnostics(&rep);
 
   AsmBuildOutcome outcome = asmdiag_report_outcome(status, &rep, ndiag);
   if (outcome != ASMBUILD_OK) {
     /* The list first, as a summary of what failed, before working through
-       it.  An nasm without results reports has just shown its own. */
+       it.  A tool without results reports has just shown its own. */
     if (outcome == ASMBUILD_ERRORS && rep.version >= 2 &&
         g_settings.error_list)
       editor_diag_panel();
-    editor_report_build(outcome, status);
+    editor_report_build(b, outcome, status);
     return;
   }
 
@@ -3797,43 +3818,51 @@ static void editor_assemble(void) {
   g_build_stale = 0;
   g_root_is_built = 1;
 
-  /* What nasm says it built; nasm 1.2 does not say, so its rule decides. */
+  /* What the tool says it built; one that does not say leaves it to the
+     language's rule. */
   char outpath[1024];
   struct stat ost;
   if (rep.output[0])
     snprintf(outpath, sizeof(outpath), "%s", rep.output);
-  else if (!nasmlink_output_path(target, outpath, sizeof(outpath)))
+  else if (!b->output_path(target, outpath, sizeof(outpath)))
     return;
   if (stat(outpath, &ost) != 0)
     return;
 
-  char first[288], second[288];
-  const char *body[] = {first, second, "Run it now?"};
+  char line1[288], line2[288];
+  const char *body[] = {line1, line2, "Run it now?"};
   if (rep.version >= 2) {
-    const char *fmt_name = !strcmp(rep.format, "zehn")  ? "Zehn"
-                           : !strcmp(rep.format, "prg") ? "PRG"
-                                                        : rep.format;
-    snprintf(first, sizeof(first), "Assembled %s", asmdiag_base_name(outpath));
-    snprintf(second, sizeof(second), "(%s, %d bytes)", fmt_name,
-             rep.code_size);
+    const char *fmt_name = rep.format;
+    for (int i = 0; i < b->nformats; i++)
+      if (!strcmp(rep.format, b->formats[i].id))
+        fmt_name = b->formats[i].name;
+    snprintf(line1, sizeof(line1), "%s %s", b->done,
+             asmdiag_base_name(outpath));
+    snprintf(line2, sizeof(line2), "(%s, %d bytes)", fmt_name, rep.code_size);
   } else {
-    snprintf(first, sizeof(first), "Assembly succeeded.");
-    snprintf(second, sizeof(second), "Output: %s", asmdiag_base_name(outpath));
+    snprintf(line1, sizeof(line1), "%s succeeded.", b->noun);
+    snprintf(line2, sizeof(line2), "Output: %s", asmdiag_base_name(outpath));
   }
-  if (gfx_window_confirm2("Assemble", body, 3, "Run", "Close") == 0)
+  if (gfx_window_confirm2(b->verb, body, 3, "Run", "Close") == 0)
     editor_run_program(outpath);
 }
 
 /*
  * Run the program already built from the program's root, without
- * reassembling.  Runs straight away when the build is newer than the source;
+ * rebuilding.  Runs straight away when the build is newer than the source;
  * when it is older - or the buffer has unsaved edits - it says so first, since
  * the program about to run will not contain those changes.
  */
 static void editor_run_build(void) {
+  const LangBuild *b = g_lang->build;
+  if (!b) {
+    not_offered();
+    return;
+  }
+
   char outpath[1024];
   const char *target = build_target();
-  if (!nasmlink_output_path(target, outpath, sizeof(outpath))) {
+  if (!b->output_path(target, outpath, sizeof(outpath))) {
     static const char *body[] = {"This buffer has not been saved,",
                                  "so there is no build to run."};
     gfx_window_alert("Run", body, 2, "OK");
@@ -3842,9 +3871,10 @@ static void editor_run_build(void) {
 
   struct stat ost;
   if (stat(outpath, &ost) != 0) {
-    char line[288];
+    char line[288], hint[64];
     snprintf(line, sizeof(line), "No %s found.", asmdiag_base_name(outpath));
-    const char *body[] = {line, "Assemble with Ctrl+B first."};
+    snprintf(hint, sizeof(hint), "%s with Ctrl+B first.", b->verb);
+    const char *body[] = {line, hint};
     gfx_window_alert("Run", body, 2, "OK");
     return;
   }
@@ -3853,7 +3883,7 @@ static void editor_run_build(void) {
    * Warn when what we are about to run no longer matches the source.
    *
    * Two things prove that outright: unsaved edits in the buffer, and any change
-   * to the program's files since its last successful assemble in this session
+   * to the program's files since its last successful build in this session
    * (another program's build says nothing about this one).  Both are tracked
    * here rather than
    * asked of the filesystem, because Ndless does not fill in a modification
@@ -3879,134 +3909,105 @@ static void editor_run_build(void) {
   editor_run_program(outpath);
 }
 
-/* True for menu entries that modify the buffer, so read-only files can
-   gate them behind a confirmation. */
-/* Which menu actions unconditionally mutate the buffer and so require write
-   permission up front.  Undo/Redo (no-ops when there is nothing to revert)
-   and the View catalog/syscall inserts (gated at the point of insertion) are
-   deliberately excluded, mirroring act_needs_write for the keyboard path. */
-static int menu_action_edits(int top, int sub) {
-  if (top == 1) /* Edit: Cut, Paste, Replace */
-    return sub == 3 || sub == 5 || sub == 9;
-  return 0;
+/* The language may no longer be the one that claims the program's root:
+   Preferences decide which names a language takes.  The program is then read
+   again, from the open file. */
+static void language_recheck(void) {
+  const char *root = project_root(&g_program);
+  if ((root ? lang_for_path(root) : lang_default()) == g_lang)
+    return;
+  project_close(&g_program);
+  program_follow();
 }
 
-/* Menu action dispatch.
-   Returns 1 if handled (close menu + redraw), 2 if close editor requested. */
+/* Do what the menu entry `sub` of menu `top` stands for.
+   Returns 1 if handled (close menu + redraw), 2 if close editor requested.
+
+   Cut, Paste and Replace unconditionally mutate the buffer and so require
+   write permission up front.  Undo/Redo (no-ops when there is nothing to
+   revert) and the reference windows (gated at the point of insertion) are
+   deliberately not asked for it, mirroring act_needs_write for the keyboard
+   path. */
 static int menu_dispatch(int top, int sub) {
-  if (menu_action_edits(top, sub) && !editor_confirm_rw())
+  int cmd = g_menus[top].cmds[sub];
+
+  if ((cmd == ACT_CUT || cmd == ACT_PASTE || cmd == ACT_REPLACE) &&
+      !editor_confirm_rw())
     return 1;
 
-  if (top == 0) {
-    if (sub == 0) {
-      editor_do_save();
-      return 1;
-    }
-    if (sub == 1) {
-      editor_save_as();
-      return 1;
-    }
-    if (sub == 2) {
-      editor_open_file();
-      return 1;
-    }
-    if (sub == 4) { /* Toggle line endings */
-      g_crlf = !g_crlf;
-      g_modified = 1;
-      return 1;
-    }
-    if (sub == 6)
-      return 2;
-  }
+  switch (cmd) {
+  case ACT_SAVE:
+    editor_do_save();
+    break;
+  case ACT_SAVE_AS:
+    editor_save_as();
+    break;
+  case ACT_OPEN:
+    editor_open_file();
+    break;
+  case MENU_LINE_ENDING:
+    g_crlf = !g_crlf;
+    g_modified = 1;
+    break;
+  case MENU_CLOSE:
+    return 2;
 
-  if (top == 1) {
-    if (sub == 0) {
-      do_undo();
-      return 1;
-    }
-    if (sub == 1) {
-      do_redo();
-      return 1;
-    }
-    if (sub == 3) {
-      clipboard_copy(1);
-      return 1;
-    }
-    if (sub == 4) {
-      clipboard_copy(0);
-      return 1;
-    }
-    if (sub == 5) {
-      clipboard_paste();
-      return 1;
-    }
-    if (sub == 6) {
-      do_select_all();
-      return 1;
-    }
-    if (sub == 8) {
-      editor_search();
-      return 1;
-    }
-    if (sub == 9) {
-      editor_search_replace();
-      return 1;
-    }
-  }
+  case ACT_UNDO:
+    do_undo();
+    break;
+  case ACT_REDO:
+    do_redo();
+    break;
+  case ACT_CUT:
+    clipboard_copy(1);
+    break;
+  case ACT_COPY:
+    clipboard_copy(0);
+    break;
+  case ACT_PASTE:
+    clipboard_paste();
+    break;
+  case ACT_SEL_ALL:
+    do_select_all();
+    break;
+  case ACT_SEARCH:
+    editor_search();
+    break;
+  case ACT_REPLACE:
+    editor_search_replace();
+    break;
 
-  if (top == 2) {
-    if (sub == 0) {
-      editor_goto_line();
-      return 1;
-    }
-    if (sub == 1) {
-      editor_label_browser();
-      return 1;
-    }
-    if (sub == 2) {
-      do_file_top();
-      return 1;
-    }
-    if (sub == 3) {
-      do_file_bot();
-      return 1;
-    }
-  }
+  case ACT_GOTO_LINE:
+    editor_goto_line();
+    break;
+  case ACT_GOTO_LABEL:
+    editor_label_browser();
+    break;
+  case ACT_FILE_TOP:
+    do_file_top();
+    break;
+  case ACT_FILE_BOT:
+    do_file_bot();
+    break;
 
-  if (top == 3) {
-    if (sub == 0) {
-      const char *m = catalog_pick();
-      if (m && editor_confirm_rw())
-        for (const char *p = m; *p; p++)
-          do_insert_char(*p);
-      return 1;
-    }
-    if (sub == 1) {
-      editor_syscall_catalog();
-      return 1;
-    }
-    if (sub == 2) {
-      editor_label_browser();
-      return 1;
-    }
-    if (sub == 3) {
-      editor_cheatsheet();
-      return 1;
-    }
-  }
+  case ACT_CATALOG:
+    editor_catalog(0);
+    break;
+  case ACT_CATALOG2:
+    editor_catalog(1);
+    break;
+  case ACT_HELP:
+    editor_help();
+    break;
 
-  if (top == 4) {
-    if (sub == 0) {
-      editor_assemble();
-      return 1;
-    }
-  }
+  case ACT_BUILD:
+    editor_build();
+    break;
 
-  if (top == 5) {
-    if (sub == 0) {
-      settings_ui_open();
-      return 1;
-    }
+  case MENU_PREFERENCES:
+    settings_ui_open();
+    language_recheck();
+    break;
   }
 
   return 1;
@@ -4019,14 +4020,7 @@ static int menu_run(void) {
   int in_sub = 0;
   int result = 0;
 
-  const char *target = build_target();
-  if (target[0] && !asmdiag_same_file(target, g_filepath))
-    snprintf(menu_asm_label, sizeof(menu_asm_label), "Assemble %.20s (Ctrl+B)",
-             asmdiag_base_name(target));
-  else
-    snprintf(menu_asm_label, sizeof(menu_asm_label), "Assemble (Ctrl+B)");
-  snprintf(menu_le_label, sizeof(menu_le_label), "Line Ending: %s",
-           g_crlf ? "CRLF" : "LF");
+  menus_build();
 
   while (any_key_pressed())
     msleep(20);
@@ -4052,7 +4046,7 @@ static int menu_run(void) {
           sub_sel = (sub_sel - 1 + n) % n;
         } while (menu_is_sep(g_menus[top_sel].items[sub_sel]));
       } else {
-        top_sel = (top_sel - 1 + NMENU) % NMENU;
+        top_sel = (top_sel - 1 + g_nmenus) % g_nmenus;
         sub_sel = 0;
       }
     } else if (nav == NAV_DOWN) {
@@ -4062,7 +4056,7 @@ static int menu_run(void) {
           sub_sel = (sub_sel + 1) % n;
         } while (menu_is_sep(g_menus[top_sel].items[sub_sel]));
       } else {
-        top_sel = (top_sel + 1) % NMENU;
+        top_sel = (top_sel + 1) % g_nmenus;
         sub_sel = 0;
       }
     } else if (nav == NAV_RIGHT) {
@@ -4168,14 +4162,14 @@ int editor_open(const char *path) {
   if (path && path[0] != '\0') {
     strncpy(g_filepath, path, sizeof(g_filepath) - 1);
     g_filepath[sizeof(g_filepath) - 1] = '\0';
-    if (load_file(g_filepath, &g_buf, &g_crlf,
-                  path_is_asm_source(g_filepath)) == GB_LOAD_FAILED) {
+    int binary;
+    if (load_file(g_filepath, &g_buf, &g_crlf, &binary) == GB_LOAD_FAILED) {
       gb_free(&g_buf);
       load_failed_alert(g_filepath);
       return 0;
     }
     rebuild_lines(&g_buf);
-    g_readonly = !path_is_asm_source(g_filepath);
+    g_readonly = binary;
   } else {
     g_filepath[0] = '\0';
     gb_init(&g_buf);
@@ -4202,9 +4196,8 @@ int editor_open(const char *path) {
   g_build_stale = 0;
   jump_stack_clear(); /* the trail belonged to the previous file */
 
-  /* The file opened is the program: read what it includes. */
-  if (!g_program.lang)
-    project_init(&g_program, &asmlang_project);
+  /* The file opened is the program: read what it includes, as the language
+     that claims it does. */
   project_close(&g_program);
   program_follow();
 
@@ -4425,17 +4418,11 @@ int editor_open(const char *path) {
       break;
     }
 
-    case ACT_CATALOG: {
-      const char *m = catalog_pick();
-      if (m && editor_confirm_rw()) {
-        for (const char *p = m; *p; p++)
-          do_insert_char(*p);
-      }
+    case ACT_CATALOG:
+      editor_catalog(0);
       break;
-    }
-
-    case ACT_SYSCALL_CATALOG:
-      editor_syscall_catalog();
+    case ACT_CATALOG2:
+      editor_catalog(1);
       break;
 
     case ACT_JUMP_LABEL:
@@ -4448,12 +4435,12 @@ int editor_open(const char *path) {
       editor_find_refs();
       break;
 
-    case ACT_CHEATSHEET:
-      editor_cheatsheet();
+    case ACT_HELP:
+      editor_help();
       break;
 
-    case ACT_ASSEMBLE:
-      editor_assemble();
+    case ACT_BUILD:
+      editor_build();
       break;
     case ACT_RUN:
       editor_run_build();

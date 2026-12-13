@@ -36,15 +36,24 @@ typedef enum {
                       or a save would replace the file with nothing */
 } GbLoadResult;
 
+/* How gb_load_file() is to take the file's bytes. */
+typedef enum {
+  GB_BYTES, /* exactly as they are, NUL included */
+  GB_TEXT,  /* as text: every "\r\n" becomes "\n" */
+  GB_GUESS  /* as text, unless the file holds a NUL byte - which text never
+               does and nearly every binary file does - then exactly */
+} GbLoadMode;
+
 /*
  * Initialise `g` and fill it with the file at `path`, read straight into the
- * gap so no second copy of the file is ever held.  The bytes are kept exactly
- * (NUL included), except that with `strip_crlf` every "\r\n" becomes "\n" and
- * *had_crlf reports whether there were any.  The cursor is left at 0.  `g` is
- * the caller's to keep or gb_free(), whatever the result.
+ * gap so no second copy of the file is ever held.  `mode` says how its bytes
+ * are taken; *had_crlf reports whether any "\r\n" was turned into "\n", and
+ * *binary, when not NULL, whether the file was found to be binary and so kept
+ * exactly (only GB_GUESS finds out).  The cursor is left at 0.  `g` is the
+ * caller's to keep or gb_free(), whatever the result.
  */
-GbLoadResult gb_load_file(GapBuf *g, const char *path, int strip_crlf,
-                          int *had_crlf);
+GbLoadResult gb_load_file(GapBuf *g, const char *path, GbLoadMode mode,
+                          int *had_crlf, int *binary);
 
 static inline int gb_len(const GapBuf *g) {
   return g->size - (g->gap_hi - g->gap_lo);
