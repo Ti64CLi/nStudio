@@ -1,0 +1,7 @@
+# The name overflows its row by 172 pixels, so with the 60-tick rest at each
+# end it reaches its end at tick 232 and rests there until 292, then is back
+# at its start at 464 and rests until 524.  The final screen comes 200 ticks
+# after the last step: about tick 480, at the start again.
+ctrl+o down snap               # the long name, first in the list
+wait 260 snap                  # scrolled to its end, resting there
+wait 20                        # ... then back to its start for the final screen

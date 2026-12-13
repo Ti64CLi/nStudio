@@ -1,0 +1,4 @@
+# a selected name too long for its row scrolls to its end and back
+has fit_in_the_browser_row_end_marker.asm.tns
+final a_very_long_file_name_that_does_not_fit_in_the_b
+notfinal row_end_marker.asm.tns

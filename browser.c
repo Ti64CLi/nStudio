@@ -17,6 +17,7 @@
 
 #include "browser.h"
 #include "gfx.h"
+#include "util.h"
 
 #define BR_MAX_ENTRIES 512
 #define BR_NAME_MAX 256
@@ -98,6 +99,50 @@ static int br_load_dir(const char *path, int pick_dir, int filtered) {
   return 1;
 }
 
+/* A selected name too long for its row scrolls to its end and back, a pixel
+   per tick with no key down, resting this many ticks at each end. */
+#define BR_SCROLL_PAUSE 60 /* a little over a second */
+#define BR_SCROLL_MARGIN 2 /* pixels left clear after the last character */
+
+static unsigned br_tick; /* ticks the selection has been left alone */
+static int br_off;       /* how far its name is shifted, in pixels */
+
+/* Is the scrollbar shown, beside the rows? */
+static int br_has_bar(int has_parent) {
+  return br_nentries > BR_ROWS_VIS - (has_parent ? 1 : 0);
+}
+
+/* How wide a name can be drawn: up to the scrollbar when there is one. */
+static int br_name_w(int has_parent) {
+  return BR_WIN_W - 8 - (br_has_bar(has_parent) ? 6 : 0);
+}
+
+/* How far the name of entry `ri` has to travel to show its end; 0 when it
+   fits. */
+static int br_overflow(int ri, int has_parent) {
+  if (ri < 0 || ri >= br_nentries)
+    return 0;
+  int over = (int)strlen(br_entries[ri].name) * GFX_CHAR_W -
+             br_name_w(has_parent);
+  return over > 0 ? over + BR_SCROLL_MARGIN : 0;
+}
+
+/* Draw `name` in its row at `ry`, shifted `off` pixels to the left. */
+static void br_draw_name(int ry, const char *name, int off, int w,
+                         uint16_t fg, uint16_t bg) {
+  if (off == 0) {
+    gfx_drawstr_clipped(BR_WIN_X + 4, ry + 1, name, fg, bg, w);
+    return;
+  }
+  /* from the first character still in view, which may be cut on the left */
+  int x = BR_WIN_X + 4 - off % GFX_CHAR_W;
+  gfx_set_clip(BR_WIN_X + 4, ry, w, BR_ROW_H);
+  for (const char *p = name + off / GFX_CHAR_W; *p && x < BR_WIN_X + 4 + w;
+       p++)
+    x += gfx_drawchar(x, ry + 1, *p, fg, bg);
+  gfx_clear_clip();
+}
+
 static void br_draw(const char *cwd, int sel, int scroll, int pick_dir,
                     int has_parent, int filtered) {
   uint16_t BG = g_default_theme.bg;
@@ -147,11 +192,11 @@ static void br_draw(const char *cwd, int sel, int scroll, int pick_dir,
     uint16_t rfg = is_sel ? SEL_FG : (br_entries[ri].is_dir ? DIR_FG : FG);
 
     gfx_fillrect(BR_WIN_X + 1, ry, BR_WIN_W - 2, BR_ROW_H, rbg);
-    gfx_drawstr_clipped(BR_WIN_X + 4, ry + 1, br_entries[ri].name, rfg, rbg,
-                        BR_WIN_W - 8);
+    br_draw_name(ry, br_entries[ri].name, is_sel ? br_off : 0,
+                 br_name_w(has_parent), rfg, rbg);
   }
 
-  if (br_nentries > BR_ROWS_VIS - base) {
+  if (br_has_bar(has_parent)) {
     int bt = BR_LIST_H - base * BR_ROW_H;
     int vis = BR_ROWS_VIS - base;
     int bh = bt * vis / br_nentries;
@@ -181,6 +226,30 @@ static void br_draw(const char *cwd, int sel, int scroll, int pick_dir,
   }
   gfx_drawstr_clipped(BR_WIN_X + 4, hy + 2, hint, DIM_FG, BG, BR_WIN_W - 8);
 
+  gfx_flip();
+}
+
+/*
+ * One step of the selected name's scroll, taken each time no key is down.
+ * Redraws only its row, and only when the name has moved: nothing is drawn
+ * for a name that fits, or while a long one rests at either end.
+ */
+static void br_scroll_step(int sel, int scroll, int has_parent) {
+  int over = br_overflow(sel, has_parent);
+  if (over == 0)
+    return;
+  br_tick++;
+  int off = scroll_bounce(over, BR_SCROLL_PAUSE, br_tick);
+  if (off == br_off)
+    return;
+  br_off = off;
+
+  int ry = BR_LIST_Y + (sel - scroll + (has_parent ? 1 : 0)) * BR_ROW_H;
+  int w = br_name_w(has_parent);
+  uint16_t bg = g_default_theme.accent;
+  gfx_fillrect(BR_WIN_X + 4, ry, w, BR_ROW_H, bg);
+  br_draw_name(ry, br_entries[sel].name, br_off, w,
+               g_default_theme.accent_text, bg);
   gfx_flip();
 }
 
@@ -227,6 +296,8 @@ static int br_browse(const char *start, int pick_dir, int filtered,
   int sel = has_parent ? -1 : 0;
   int scroll = 0;
 
+  br_tick = 0;
+  br_off = 0;
   while (any_key_pressed())
     msleep(20);
   br_draw(cwd, sel, scroll, pick_dir, has_parent, filtered);
@@ -234,10 +305,14 @@ static int br_browse(const char *start, int pick_dir, int filtered,
   for (;;) {
     NavAction nav = gfx_poll_nav();
     if (nav == NAV_NONE) {
+      br_scroll_step(sel, scroll, has_parent);
       msleep(16);
       idle();
       continue;
     }
+    /* any key: the selected name starts again from its beginning */
+    br_tick = 0;
+    br_off = 0;
 
     if (nav == NAV_ESC) {
       while (any_key_pressed())
