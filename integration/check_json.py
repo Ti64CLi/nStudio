@@ -1,4 +1,4 @@
-"""Check a diagnostics file against the format documented in asmdiag.h:
+"""Check a diagnostics file against the format documented in buildreport.h:
 a results report (nasm 1.3, --report=2) or a bare diagnostics array (1.2).
 
 Usage: python3 -I check_json.py <file>...

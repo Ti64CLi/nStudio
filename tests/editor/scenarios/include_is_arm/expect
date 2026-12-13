@@ -1,0 +1,4 @@
+# an included file opened by itself is ARM too: it has the ARM menus
+has View
+has Assemble
+lacks Not available for this kind of file

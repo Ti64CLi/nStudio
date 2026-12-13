@@ -11,6 +11,38 @@
 #include "nasmlink.h"
 #include "optab.h"
 
+static const char *const format_names[] = {"Zehn", "PRG", "Ask"};
+
+const SettingDef nasm_settings[NASM_NSETTINGS] = {
+    [NASM_SET_EXTENSION] = {.key = "asm_extension",
+                            .label = "Extension:",
+                            .kind = SETTING_TEXT,
+                            .def = "asm",
+                            .maxlen = 16,
+                            .prompt = "Edit ASM Extension:"},
+    [NASM_SET_PATH] = {.key = "nasm_path",
+                       .label = "nasm Path:",
+                       .kind = SETTING_TEXT,
+                       .def = "",
+                       .maxlen = 255,
+                       .prompt = "nasm Executable Path:",
+                       .find = "nasm.tns",
+                       .find_label = "Auto-detect nasm"},
+    [NASM_SET_ARGS] = {.key = "nasm_args",
+                       .label = "nasm Args:",
+                       .kind = SETTING_TEXT,
+                       .def = "",
+                       .maxlen = 127,
+                       .prompt = "nasm Arguments:"},
+    /* Zehn by default: PRG puts every CX II in compatibility mode */
+    [NASM_SET_FORMAT] = {.key = "build_format",
+                         .label = "Build Format:",
+                         .kind = SETTING_CHOICE,
+                         .choices = format_names,
+                         .nchoices = 3,
+                         .def_choice = 0},
+};
+
 int nasmlink_output_path(const char *src, char *out, size_t outsz) {
   if (!src || !src[0])
     return 0;

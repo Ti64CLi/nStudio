@@ -8,8 +8,8 @@
  * Features:
  *   - Gap-buffer backed text storage (efficient insert/delete)
  *   - Colouring, labels, reference windows and building for the language of
- *     the file (lang.h): ARM assembly as the nasm assembler reads it, driven
- *     by its own keyword tables.  Any other file is edited as plain text
+ *     the file (lang.h): ARM assembly so far, driven by its own keyword
+ *     tables.  Any other file is edited as plain text
  *   - Line numbers gutter, horizontal + vertical scrolling
  *   - Undo/redo, clipboard, search / replace, block indent
  *   - LF / CRLF line-ending modes

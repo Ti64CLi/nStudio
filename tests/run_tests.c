@@ -5,7 +5,7 @@
  * These are compiled and run on the development host with the system
  * compiler (see `make test`), NOT with the Ndless toolchain.  They cover
  * only the modules that have no editor / graphics / Ndless dependency:
- *   util, optab, gapbuf, asmdiag, asmdb
+ *   util, optab, gapbuf, buildreport, asmdb
  * The UI, rendering and syntax renderer (which pulls in gfx.h -> <keys.h>)
  * are deliberately out of scope; syntax classification is exercised here
  * through optab, which is what it delegates to.
@@ -21,7 +21,7 @@
 #include <unistd.h>
 
 #include "asmdb.h"
-#include "asmdiag.h"
+#include "buildreport.h"
 #include "asmlang.h"
 #include "fileio.h"
 #include "gapbuf.h"
@@ -655,7 +655,7 @@ static void test_undo(void) {
 }
 
 /* ================================================================ */
-/* asmdiag  (nasm JSON diagnostics consumer)                        */
+/* buildreport  (nasm JSON diagnostics consumer)                        */
 /* ================================================================ */
 
 /* Write `content` to a fresh temp file; returns 1 and fills path_out. */
@@ -674,8 +674,8 @@ static int write_tmp(const char *content, char *path_out) {
   return 1;
 }
 
-static void test_asmdiag(void) {
-  printf("asmdiag\n");
+static void test_buildreport(void) {
+  printf("buildreport\n");
 
   /* Two diagnostics.  The first carries nested "related" and
      "include_stack" arrays whose own line/col MUST NOT leak into the
@@ -700,17 +700,17 @@ static void test_asmdiag(void) {
       "\"related\":[],\"include_stack\":[]}\n"
       "]\n";
 
-  AsmDiag out[ASMDIAG_MAX];
+  Diag out[DIAG_MAX];
   char path[64];
 
   CHECK(write_tmp(json, path));
-  int n = asmdiag_parse_file(path, out, ASMDIAG_MAX);
+  int n = report_parse_file(path, out, DIAG_MAX);
   unlink(path);
 
   CHECK(n == 2);
   if (n == 2) {
     /* top-level fields survive the nested arrays intact */
-    CHECK(out[0].severity == ADIAG_ERROR);
+    CHECK(out[0].severity == DIAG_ERROR);
     CHECK(out[0].line == 24);
     CHECK(out[0].col == 2);
     CHECK(out[0].end_col == 9);
@@ -718,7 +718,7 @@ static void test_asmdiag(void) {
     CHECK(strcmp(out[0].file, "/documents/test.asm.tns") == 0);
     CHECK(strstr(out[0].message, "BOGUSOP") != NULL);
 
-    CHECK(out[1].severity == ADIAG_WARNING);
+    CHECK(out[1].severity == DIAG_WARNING);
     CHECK(out[1].line == -1);
     CHECK(strstr(out[1].message, "brackets") != NULL);
 
@@ -743,40 +743,40 @@ static void test_asmdiag(void) {
     CHECK(out[1].include_truncated == 0);
 
     /* first-for-file: the same file, never one that only shares its name */
-    CHECK(asmdiag_first_for_file(out, n, "/documents/test.asm.tns") == 0);
-    CHECK(asmdiag_first_for_file(out, n, "/other/dir/test.asm.tns") == -1);
-    CHECK(asmdiag_first_for_file(out, n, "nope.asm.tns") == -1);
+    CHECK(report_first_for_file(out, n, "/documents/test.asm.tns") == 0);
+    CHECK(report_first_for_file(out, n, "/other/dir/test.asm.tns") == -1);
+    CHECK(report_first_for_file(out, n, "nope.asm.tns") == -1);
 
     /* the path matcher shared with related locations / include frames */
-    CHECK(asmdiag_same_file("/documents/test.asm.tns",
-                            "/documents/test.asm.tns") == 1);
-    CHECK(asmdiag_same_file("test.asm.tns", "/other/test.asm.tns") == 0);
-    CHECK(asmdiag_same_file("/documents/sub/main.asm.tns",
-                            "/documents/main.asm.tns") == 0);
-    CHECK(asmdiag_same_file("/a/x.asm.tns", "/a/y.asm.tns") == 0);
-    CHECK(asmdiag_same_file(NULL, "/a/x.asm.tns") == 0);
+    CHECK(report_same_file("/documents/test.asm.tns",
+                           "/documents/test.asm.tns") == 1);
+    CHECK(report_same_file("test.asm.tns", "/other/test.asm.tns") == 0);
+    CHECK(report_same_file("/documents/sub/main.asm.tns",
+                           "/documents/main.asm.tns") == 0);
+    CHECK(report_same_file("/a/x.asm.tns", "/a/y.asm.tns") == 0);
+    CHECK(report_same_file(NULL, "/a/x.asm.tns") == 0);
     /* ...after normalising both sides, as nasm joins INCLUDE paths verbatim */
-    CHECK(asmdiag_same_file("/documents/p/sub/../inc.asm.tns",
-                            "/documents/p/inc.asm.tns") == 1);
-    CHECK(asmdiag_same_file("/documents/p/./inc.asm.tns",
-                            "//documents/p//inc.asm.tns") == 1);
-    CHECK(asmdiag_same_file("/../documents/x.tns", "/documents/x.tns") == 1);
-    CHECK(asmdiag_same_file("../a/x.tns", "a/x.tns") == 0);
-    CHECK(asmdiag_same_file("a/b/../../x.tns", "x.tns") == 1);
-    CHECK(strcmp(asmdiag_base_name("/a/b/c.asm.tns"), "c.asm.tns") == 0);
-    CHECK(strcmp(asmdiag_base_name("bare.tns"), "bare.tns") == 0);
-    CHECK(strcmp(asmdiag_base_name(NULL), "") == 0);
+    CHECK(report_same_file("/documents/p/sub/../inc.asm.tns",
+                           "/documents/p/inc.asm.tns") == 1);
+    CHECK(report_same_file("/documents/p/./inc.asm.tns",
+                           "//documents/p//inc.asm.tns") == 1);
+    CHECK(report_same_file("/../documents/x.tns", "/documents/x.tns") == 1);
+    CHECK(report_same_file("../a/x.tns", "a/x.tns") == 0);
+    CHECK(report_same_file("a/b/../../x.tns", "x.tns") == 1);
+    CHECK(strcmp(report_base_name("/a/b/c.asm.tns"), "c.asm.tns") == 0);
+    CHECK(strcmp(report_base_name("bare.tns"), "bare.tns") == 0);
+    CHECK(strcmp(report_base_name(NULL), "") == 0);
 
     /* the underlying in-file predicate (same file, line >= 1) */
-    CHECK(asmdiag_in_file(&out[0], "/documents/test.asm.tns") == 1);
-    CHECK(asmdiag_in_file(&out[0], "/other/dir/test.asm.tns") == 0);
-    CHECK(asmdiag_in_file(&out[1], "/documents/test.asm.tns") == 0); /* line -1 */
-    CHECK(asmdiag_in_file(&out[0], "nope.asm.tns") == 0);
+    CHECK(report_in_file(&out[0], "/documents/test.asm.tns") == 1);
+    CHECK(report_in_file(&out[0], "/other/dir/test.asm.tns") == 0);
+    CHECK(report_in_file(&out[1], "/documents/test.asm.tns") == 0); /* line -1 */
+    CHECK(report_in_file(&out[0], "nope.asm.tns") == 0);
   }
 
   /* locate: on its own line, else at the INCLUDE that reached its file */
   {
-    AsmDiag d;
+    Diag d;
     int line = 0, col = 0;
     memset(&d, 0, sizeof(d));
     strcpy(d.file, "/documents/p/inc.asm.tns");
@@ -788,28 +788,28 @@ static void test_asmdiag(void) {
     strcpy(d.include_stack[1].file, "/documents/p/mid.asm.tns");
     d.include_stack[1].line = 9;
 
-    CHECK(asmdiag_locate(&d, "/documents/p/inc.asm.tns", &line, &col) ==
-          ASMDIAG_AT_LINE);
+    CHECK(report_locate(&d, "/documents/p/inc.asm.tns", &line, &col) ==
+          DIAG_AT_LINE);
     CHECK(line == 7 && col == 5);
-    CHECK(asmdiag_locate(&d, "/documents/p/main.asm.tns", &line, &col) ==
-          ASMDIAG_AT_INCLUDE);
+    CHECK(report_locate(&d, "/documents/p/main.asm.tns", &line, &col) ==
+          DIAG_AT_INCLUDE);
     CHECK(line == 3 && col == 0);
     /* the innermost frame in the open file wins */
-    CHECK(asmdiag_locate(&d, "/documents/p/mid.asm.tns", &line, &col) ==
-          ASMDIAG_AT_INCLUDE);
+    CHECK(report_locate(&d, "/documents/p/mid.asm.tns", &line, &col) ==
+          DIAG_AT_INCLUDE);
     CHECK(line == 9);
-    CHECK(asmdiag_locate(&d, "/documents/other.asm.tns", &line, &col) ==
-          ASMDIAG_NOWHERE);
+    CHECK(report_locate(&d, "/documents/other.asm.tns", &line, &col) ==
+          DIAG_NOWHERE);
 
     /* no line of its own (an include cycle): only its INCLUDE can be shown */
     d.line = -1;
     strcpy(d.file, "/documents/p/main.asm.tns");
-    CHECK(asmdiag_locate(&d, "/documents/p/main.asm.tns", &line, &col) ==
-          ASMDIAG_AT_INCLUDE);
+    CHECK(report_locate(&d, "/documents/p/main.asm.tns", &line, &col) ==
+          DIAG_AT_INCLUDE);
     CHECK(line == 3);
     d.include_count = 0;
-    CHECK(asmdiag_locate(&d, "/documents/p/main.asm.tns", &line, &col) ==
-          ASMDIAG_NOWHERE);
+    CHECK(report_locate(&d, "/documents/p/main.asm.tns", &line, &col) ==
+          DIAG_NOWHERE);
   }
 
   /* Over-long related / include_stack truncate gracefully: the caps are
@@ -832,7 +832,7 @@ static void test_asmdiag(void) {
       "\"message\":\"after the arrays\"}]\n";
 
   CHECK(write_tmp(json_trunc, path));
-  int tn = asmdiag_parse_file(path, out, ASMDIAG_MAX);
+  int tn = report_parse_file(path, out, DIAG_MAX);
   unlink(path);
 
   CHECK(tn == 1);
@@ -843,28 +843,28 @@ static void test_asmdiag(void) {
     CHECK(strcmp(out[0].file, "deep.asm") == 0);
     CHECK(strcmp(out[0].message, "after the arrays") == 0);
 
-    CHECK(out[0].related_count == ASMDIAG_MAX_RELATED);
+    CHECK(out[0].related_count == DIAG_MAX_RELATED);
     CHECK(out[0].related_truncated == 1);
     CHECK(strcmp(out[0].related[0].file, "r0") == 0); /* order preserved */
-    CHECK(out[0].related[ASMDIAG_MAX_RELATED - 1].line == 10 +
-                                                          ASMDIAG_MAX_RELATED -
+    CHECK(out[0].related[DIAG_MAX_RELATED - 1].line == 10 +
+                                                          DIAG_MAX_RELATED -
                                                           1);
 
-    CHECK(out[0].include_count == ASMDIAG_MAX_INCLUDE);
+    CHECK(out[0].include_count == DIAG_MAX_INCLUDE);
     CHECK(out[0].include_truncated == 1);
     CHECK(strcmp(out[0].include_stack[0].file, "i0") == 0); /* outermost 1st */
-    CHECK(out[0].include_stack[ASMDIAG_MAX_INCLUDE - 1].line ==
-          ASMDIAG_MAX_INCLUDE);
+    CHECK(out[0].include_stack[DIAG_MAX_INCLUDE - 1].line ==
+          DIAG_MAX_INCLUDE);
   }
 
   /* clean assemble: "[]" -> zero diagnostics */
   CHECK(write_tmp("[]\n", path));
-  CHECK(asmdiag_parse_file(path, out, ASMDIAG_MAX) == 0);
+  CHECK(report_parse_file(path, out, DIAG_MAX) == 0);
   unlink(path);
 
   /* absent file -> -1 (distinct from a clean, empty batch) */
-  CHECK(asmdiag_parse_file("/tmp/nstudio_no_such_diag_file_zzz", out,
-                           ASMDIAG_MAX) == -1);
+  CHECK(report_parse_file("/tmp/nstudio_no_such_diag_file_zzz", out,
+                          DIAG_MAX) == -1);
 
   /* a byte nasm escaped as \u00XX (not valid UTF-8, e.g. a Latin-1 name) comes
      back as that byte, so the path still matches; UTF-8 passes through, and
@@ -872,39 +872,39 @@ static void test_asmdiag(void) {
   CHECK(write_tmp("[{\"file\":\"/documents/caf\\u00e9.asm.tns\",\"line\":1,"
                   "\"message\":\"na\xc3\xafve \\u0001\"}]\n",
                   path));
-  CHECK(asmdiag_parse_file(path, out, ASMDIAG_MAX) == 1);
+  CHECK(report_parse_file(path, out, DIAG_MAX) == 1);
   CHECK(strcmp(out[0].file, "/documents/caf\xe9.asm.tns") == 0);
-  CHECK(asmdiag_in_file(&out[0], "/documents/caf\xe9.asm.tns") == 1);
+  CHECK(report_in_file(&out[0], "/documents/caf\xe9.asm.tns") == 1);
   CHECK(strcmp(out[0].message, "na\xc3\xafve ?") == 0);
   unlink(path);
 
   /* first-for-file honours the line >= 1 guard even on a file match */
-  AsmDiag one;
+  Diag one;
   memset(&one, 0, sizeof(one));
   strcpy(one.file, "only.asm.tns");
-  one.severity = ADIAG_ERROR;
+  one.severity = DIAG_ERROR;
   one.line = -1;
-  CHECK(asmdiag_first_for_file(&one, 1, "only.asm.tns") == -1);
+  CHECK(report_first_for_file(&one, 1, "only.asm.tns") == -1);
   one.line = 7;
-  CHECK(asmdiag_first_for_file(&one, 1, "only.asm.tns") == 0);
+  CHECK(report_first_for_file(&one, 1, "only.asm.tns") == 0);
 
   /* build outcome: success needs exit status 0 AND an empty batch */
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_ASSEMBLED, 0) == ASMBUILD_OK);
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_ERRORS, 2) == ASMBUILD_ERRORS);
+  CHECK(report_build_outcome(REPORT_EXIT_BUILT, 0) == BUILD_OK);
+  CHECK(report_build_outcome(REPORT_EXIT_ERRORS, 2) == BUILD_ERRORS);
   /* an nasm that predates exit statuses returns 0 even when it fails */
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_ASSEMBLED, 2) == ASMBUILD_ERRORS);
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_ASSEMBLED, -1) == ASMBUILD_UNKNOWN);
+  CHECK(report_build_outcome(REPORT_EXIT_BUILT, 2) == BUILD_ERRORS);
+  CHECK(report_build_outcome(REPORT_EXIT_BUILT, -1) == BUILD_UNKNOWN);
   /* a failure whose batch is empty or missing is still a failure */
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_ERRORS, 0) == ASMBUILD_FAILED);
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_ERRORS, -1) == ASMBUILD_FAILED);
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_NOT_RUN, -1) == ASMBUILD_NOT_RUN);
-  CHECK(asmdiag_build_outcome(ASMDIAG_EXIT_NO_REPORT, -1) ==
-        ASMBUILD_NO_REPORT);
-  CHECK(asmdiag_build_outcome(ASMDIAG_NL_CANNOT_RUN, -1) ==
-        ASMBUILD_NOT_STARTED);
-  CHECK(asmdiag_build_outcome(ASMDIAG_NL_DECLINED, -1) == ASMBUILD_DECLINED);
+  CHECK(report_build_outcome(REPORT_EXIT_ERRORS, 0) == BUILD_FAILED);
+  CHECK(report_build_outcome(REPORT_EXIT_ERRORS, -1) == BUILD_FAILED);
+  CHECK(report_build_outcome(REPORT_EXIT_NOT_RUN, -1) == BUILD_NOT_RUN);
+  CHECK(report_build_outcome(REPORT_EXIT_NO_REPORT, -1) ==
+        BUILD_NO_REPORT);
+  CHECK(report_build_outcome(REPORT_NL_CANNOT_RUN, -1) ==
+        BUILD_NOT_STARTED);
+  CHECK(report_build_outcome(REPORT_NL_DECLINED, -1) == BUILD_DECLINED);
   /* a status this nStudio does not know is never taken for success */
-  CHECK(asmdiag_build_outcome(42, 0) == ASMBUILD_FAILED);
+  CHECK(report_build_outcome(42, 0) == BUILD_FAILED);
 }
 
 /* ================================================================ */
@@ -1219,34 +1219,34 @@ static void test_relative_path(void) {
   const char *from = "/documents/p/main.asm.tns";
   char out[64];
 
-  asmdiag_relative_path("/documents/p/inc.asm.tns", from, out, sizeof(out));
+  report_relative_path("/documents/p/inc.asm.tns", from, out, sizeof(out));
   CHECK(strcmp(out, "inc.asm.tns") == 0);
-  asmdiag_relative_path("/documents/p/sub/main.asm.tns", from, out,
-                        sizeof(out));
+  report_relative_path("/documents/p/sub/main.asm.tns", from, out,
+                       sizeof(out));
   CHECK(strcmp(out, "sub/main.asm.tns") == 0);
-  asmdiag_relative_path("/documents/lib/bad.inc", from, out, sizeof(out));
+  report_relative_path("/documents/lib/bad.inc", from, out, sizeof(out));
   CHECK(strcmp(out, "../lib/bad.inc") == 0);
   /* nasm's unresolved ".." are resolved first */
-  asmdiag_relative_path("/documents/p/inc/../lib/a.inc", from, out,
-                        sizeof(out));
+  report_relative_path("/documents/p/inc/../lib/a.inc", from, out,
+                       sizeof(out));
   CHECK(strcmp(out, "lib/a.inc") == 0);
   /* a name that merely starts like a folder is not inside it */
-  asmdiag_relative_path("/documents/pp/a.inc", from, out, sizeof(out));
+  report_relative_path("/documents/pp/a.inc", from, out, sizeof(out));
   CHECK(strcmp(out, "../pp/a.inc") == 0);
   /* climbing far is longer than the path itself */
-  asmdiag_relative_path("/x.inc", "/documents/a/b/c/m.asm", out, sizeof(out));
+  report_relative_path("/x.inc", "/documents/a/b/c/m.asm", out, sizeof(out));
   CHECK(strcmp(out, "/x.inc") == 0);
-  asmdiag_relative_path("/a/x.inc", "/m.asm", out, sizeof(out));
+  report_relative_path("/a/x.inc", "/m.asm", out, sizeof(out));
   CHECK(strcmp(out, "a/x.inc") == 0);
   /* relative paths work alike; mixed kinds cannot be compared */
-  asmdiag_relative_path("sub/a.inc", "main.asm", out, sizeof(out));
+  report_relative_path("sub/a.inc", "main.asm", out, sizeof(out));
   CHECK(strcmp(out, "sub/a.inc") == 0);
-  asmdiag_relative_path("/documents/p/sub/a.inc", "main.asm", out,
-                        sizeof(out));
+  report_relative_path("/documents/p/sub/a.inc", "main.asm", out,
+                       sizeof(out));
   CHECK(strcmp(out, "a.inc") == 0);
   /* too long for `out`: the base name */
-  asmdiag_relative_path("/documents/p/a-folder-name/b-folder-name/x.inc",
-                        from, out, 24);
+  report_relative_path("/documents/p/a-folder-name/b-folder-name/x.inc",
+                       from, out, 24);
   CHECK(strcmp(out, "x.inc") == 0);
 }
 
@@ -1279,16 +1279,16 @@ static void test_asmreport(void) {
       "  \"warnings\": 3\n"
       "}\n";
 
-  AsmDiag out[ASMDIAG_MAX];
-  AsmReport rep;
+  Diag out[DIAG_MAX];
+  BuildReport rep;
   char path[64];
 
   CHECK(write_tmp(report, path));
-  int n = asmdiag_parse_report(path, &rep, out, ASMDIAG_MAX);
+  int n = report_parse(path, &rep, out, DIAG_MAX);
   unlink(path);
   CHECK(n == 2);
   CHECK(rep.version == 2);
-  CHECK(rep.status == ASMRUN_ERRORS);
+  CHECK(rep.status == RUN_ERRORS);
   CHECK(strcmp(rep.output, "/d/m.tns") == 0);
   CHECK(strcmp(rep.format, "prg") == 0);
   CHECK(rep.errors == 700 && rep.warnings == 3);
@@ -1296,7 +1296,7 @@ static void test_asmreport(void) {
   CHECK(out[1].line == 4);
   /* the batch is capped as before, the counts are not */
   CHECK(write_tmp(report, path));
-  n = asmdiag_parse_report(path, &rep, out, 1);
+  n = report_parse(path, &rep, out, 1);
   unlink(path);
   CHECK(n == 1 && rep.errors == 700 && strcmp(rep.output, "/d/m.tns") == 0);
 
@@ -1305,66 +1305,66 @@ static void test_asmreport(void) {
                   "\"/d/m.tns\",\"format\":\"zehn\",\"code_size\":48,"
                   "\"errors\":0,\"warnings\":0,\"diagnostics\":[]}",
                   path));
-  n = asmdiag_parse_report(path, &rep, out, ASMDIAG_MAX);
+  n = report_parse(path, &rep, out, DIAG_MAX);
   unlink(path);
-  CHECK(n == 0 && rep.status == ASMRUN_ASSEMBLED && rep.code_size == 48);
+  CHECK(n == 0 && rep.status == RUN_BUILT && rep.code_size == 48);
   CHECK(strcmp(rep.format, "zehn") == 0);
 
   /* nasm 1.2's bare array: version 1, nothing else known */
   CHECK(write_tmp("[]\n", path));
-  n = asmdiag_parse_report(path, &rep, out, ASMDIAG_MAX);
+  n = report_parse(path, &rep, out, DIAG_MAX);
   unlink(path);
-  CHECK(n == 0 && rep.version == 1 && rep.status == ASMRUN_UNKNOWN);
+  CHECK(n == 0 && rep.version == 1 && rep.status == RUN_UNKNOWN);
   CHECK(rep.output[0] == '\0' && rep.errors == 0);
 
   /* no file at all */
-  n = asmdiag_parse_report("/nonexistent/nstudio_diag.json", &rep, out,
-                           ASMDIAG_MAX);
+  n = report_parse("/nonexistent/nstudio_diag.json", &rep, out,
+                   DIAG_MAX);
   CHECK(n == -1 && rep.version == 0);
 
   /* a status this nStudio does not know */
   CHECK(write_tmp("{\"version\":3,\"status\":\"exploded\"}", path));
-  n = asmdiag_parse_report(path, &rep, out, ASMDIAG_MAX);
+  n = report_parse(path, &rep, out, DIAG_MAX);
   unlink(path);
-  CHECK(n == 0 && rep.version == 3 && rep.status == ASMRUN_UNKNOWN);
+  CHECK(n == 0 && rep.version == 3 && rep.status == RUN_UNKNOWN);
 
   /* the outcome: a report is believed over the batch... */
-  AsmReport r;
+  BuildReport r;
   memset(&r, 0, sizeof(r));
   r.version = 2;
-  r.status = ASMRUN_ASSEMBLED;
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ASSEMBLED, &r, 0) == ASMBUILD_OK);
+  r.status = RUN_BUILT;
+  CHECK(report_outcome(REPORT_EXIT_BUILT, &r, 0) == BUILD_OK);
   /* warnings do not make a build fail */
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ASSEMBLED, &r, 2) == ASMBUILD_OK);
+  CHECK(report_outcome(REPORT_EXIT_BUILT, &r, 2) == BUILD_OK);
   /* but the exit status must agree */
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ERRORS, &r, 0) == ASMBUILD_FAILED);
-  r.status = ASMRUN_ERRORS;
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ERRORS, &r, 3) == ASMBUILD_ERRORS);
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ERRORS, &r, 0) == ASMBUILD_FAILED);
-  r.status = ASMRUN_REFUSED;
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_NOT_RUN, &r, 0) ==
-        ASMBUILD_REFUSED);
-  r.status = ASMRUN_CANCELLED;
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_NOT_RUN, &r, 0) ==
-        ASMBUILD_NOT_RUN);
+  CHECK(report_outcome(REPORT_EXIT_ERRORS, &r, 0) == BUILD_FAILED);
+  r.status = RUN_ERRORS;
+  CHECK(report_outcome(REPORT_EXIT_ERRORS, &r, 3) == BUILD_ERRORS);
+  CHECK(report_outcome(REPORT_EXIT_ERRORS, &r, 0) == BUILD_FAILED);
+  r.status = RUN_REFUSED;
+  CHECK(report_outcome(REPORT_EXIT_NOT_RUN, &r, 0) ==
+        BUILD_REFUSED);
+  r.status = RUN_CANCELLED;
+  CHECK(report_outcome(REPORT_EXIT_NOT_RUN, &r, 0) ==
+        BUILD_NOT_RUN);
   /* ...a status it does not know falls back on the exit status... */
-  r.status = ASMRUN_UNKNOWN;
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ASSEMBLED, &r, 0) == ASMBUILD_OK);
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_NOT_RUN, &r, 0) ==
-        ASMBUILD_NOT_RUN);
+  r.status = RUN_UNKNOWN;
+  CHECK(report_outcome(REPORT_EXIT_BUILT, &r, 0) == BUILD_OK);
+  CHECK(report_outcome(REPORT_EXIT_NOT_RUN, &r, 0) ==
+        BUILD_NOT_RUN);
   /* ...Ndless's own codes win... */
-  r.status = ASMRUN_ASSEMBLED;
-  CHECK(asmdiag_report_outcome(ASMDIAG_NL_CANNOT_RUN, &r, 0) ==
-        ASMBUILD_NOT_STARTED);
-  /* ...and without a report it is asmdiag_build_outcome() */
+  r.status = RUN_BUILT;
+  CHECK(report_outcome(REPORT_NL_CANNOT_RUN, &r, 0) ==
+        BUILD_NOT_STARTED);
+  /* ...and without a report it is report_build_outcome() */
   r.version = 1;
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ASSEMBLED, &r, 2) ==
-        ASMBUILD_ERRORS);
+  CHECK(report_outcome(REPORT_EXIT_BUILT, &r, 2) ==
+        BUILD_ERRORS);
   r.version = 0;
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ASSEMBLED, &r, -1) ==
-        ASMBUILD_UNKNOWN);
-  CHECK(asmdiag_report_outcome(ASMDIAG_EXIT_ASSEMBLED, NULL, 0) ==
-        ASMBUILD_OK);
+  CHECK(report_outcome(REPORT_EXIT_BUILT, &r, -1) ==
+        BUILD_UNKNOWN);
+  CHECK(report_outcome(REPORT_EXIT_BUILT, NULL, 0) ==
+        BUILD_OK);
 }
 
 /* ================================================================ */
@@ -1568,17 +1568,17 @@ static void test_alloc_failures(void) {
   gb_free(&h);
   lines_free();
 
-  /* asmdiag reports "unavailable" rather than an empty batch, which would
+  /* buildreport reports "unavailable" rather than an empty batch, which would
      read as "assembled cleanly". */
   char path[64];
   CHECK(write_tmp("[{\"severity\":\"error\",\"file\":\"a\",\"line\":1}]\n", path));
-  AsmDiag out[4];
+  Diag out[4];
   fail_alloc_after(0);
-  int n = asmdiag_parse_file(path, out, 4);
+  int n = report_parse_file(path, out, 4);
   fail_alloc_never();
   CHECK(n == -1);
   /* and parses normally once memory is back */
-  CHECK(asmdiag_parse_file(path, out, 4) == 1);
+  CHECK(report_parse_file(path, out, 4) == 1);
   unlink(path);
 
   /* The project index, failing each of its allocations in turn: it says it
@@ -1841,7 +1841,7 @@ int main(void) {
   test_textdiff();
   test_textdiff_gap();
   test_undo();
-  test_asmdiag();
+  test_buildreport();
   test_asmreport();
   test_relative_path();
   test_asmlang();

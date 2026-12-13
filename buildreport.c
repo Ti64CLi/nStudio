@@ -1,7 +1,7 @@
 /*
- * asmdiag.c
- * Minimal JSON reader for the assembler diagnostics file written by nasm.
- * See asmdiag.h for the full nStudio <-> nasm contract and JSON schema.
+ * buildreport.c
+ * Minimal JSON reader for the results report a build tool writes.
+ * See buildreport.h for the full contract and JSON schema.
  *
  * The parser is a small, self-contained JSON subset scanner: it reads the
  * documented keys by name, skips nested arrays/objects and keys it does not
@@ -13,10 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asmdiag.h"
+#include "buildreport.h"
 
-/* Largest diagnostics file we will read; nasm's output is far smaller. */
-#define ASMDIAG_MAX_FILE (256 * 1024)
+/* Largest report file we will read; a real one is far smaller. */
+#define DIAG_MAX_FILE (256 * 1024)
 
 static int hexval(char c) {
   if (c >= '0' && c <= '9')
@@ -124,7 +124,7 @@ static int parse_string(const char **p, char *out, int outsz) {
           cp = cp * 16 + d;
           (*p)++;
         }
-        /* nasm writes a byte that is not valid UTF-8 as \u00XX, so U+0080 to
+        /* A tool writes a byte that is not valid UTF-8 as \u00XX, so U+0080 to
            U+00FF are restored to that byte: a path then still matches the
            file's real name.  Printable ASCII is kept; anything else is '?'. */
         c = ((cp >= 0x20 && cp < 0x7f) || (cp >= 0x80 && cp <= 0xff))
@@ -161,12 +161,12 @@ static int parse_int(const char **p) {
   return sign * v;
 }
 
-static AsmDiagSeverity severity_from(const char *s) {
+static DiagSeverity severity_from(const char *s) {
   if (!strcmp(s, "warning"))
-    return ADIAG_WARNING;
+    return DIAG_WARNING;
   if (!strcmp(s, "note"))
-    return ADIAG_NOTE;
-  return ADIAG_ERROR;
+    return DIAG_NOTE;
+  return DIAG_ERROR;
 }
 
 /* Parse one location object at *p (pointing at '{') - the shape shared by a
@@ -237,10 +237,10 @@ static int parse_location_object(const char **p, char *file, int filesz,
   }
 }
 
-/* Read the `related` array at *p into d, keeping at most ASMDIAG_MAX_RELATED
+/* Read the `related` array at *p into d, keeping at most DIAG_MAX_RELATED
    entries.  Extra entries are consumed but discarded, with related_truncated
    set; the array is always walked to its ']' so parsing continues correctly.*/
-static void parse_related_array(const char **p, AsmDiag *d) {
+static void parse_related_array(const char **p, Diag *d) {
   skip_ws(p);
   if (**p != '[') {
     skip_value(p); /* not an array: ignore whatever it is */
@@ -257,8 +257,8 @@ static void parse_related_array(const char **p, AsmDiag *d) {
     if (**p == '\0')
       return;
 
-    if (**p == '{' && d->related_count < ASMDIAG_MAX_RELATED) {
-      AsmDiagRelated *r = &d->related[d->related_count];
+    if (**p == '{' && d->related_count < DIAG_MAX_RELATED) {
+      DiagRelated *r = &d->related[d->related_count];
       if (parse_location_object(p, r->file, (int)sizeof(r->file), &r->line,
                                 &r->col, &r->end_col, r->message,
                                 (int)sizeof(r->message)))
@@ -285,8 +285,8 @@ static void parse_related_array(const char **p, AsmDiag *d) {
 }
 
 /* Read the `include_stack` array at *p into d, keeping at most
-   ASMDIAG_MAX_INCLUDE frames (outermost first, as nasm emits them). */
-static void parse_include_array(const char **p, AsmDiag *d) {
+   DIAG_MAX_INCLUDE frames (outermost first, as the tool emits them). */
+static void parse_include_array(const char **p, Diag *d) {
   skip_ws(p);
   if (**p != '[') {
     skip_value(p);
@@ -303,8 +303,8 @@ static void parse_include_array(const char **p, AsmDiag *d) {
     if (**p == '\0')
       return;
 
-    if (**p == '{' && d->include_count < ASMDIAG_MAX_INCLUDE) {
-      AsmDiagInclude *fr = &d->include_stack[d->include_count];
+    if (**p == '{' && d->include_count < DIAG_MAX_INCLUDE) {
+      DiagInclude *fr = &d->include_stack[d->include_count];
       if (parse_location_object(p, fr->file, (int)sizeof(fr->file), &fr->line,
                                 NULL, NULL, NULL, 0))
         d->include_count++;
@@ -331,13 +331,13 @@ static void parse_include_array(const char **p, AsmDiag *d) {
 
 /* Parse one diagnostic object at *p (which points at '{') into d.
    Returns 1 on a well-formed object. */
-static int parse_object(const char **p, AsmDiag *d) {
+static int parse_object(const char **p, Diag *d) {
   skip_ws(p);
   if (**p != '{')
     return 0;
   (*p)++;
 
-  d->severity = ADIAG_ERROR;
+  d->severity = DIAG_ERROR;
   d->line = -1;
   d->col = 0;
   d->end_col = 0;
@@ -405,7 +405,7 @@ static int parse_object(const char **p, AsmDiag *d) {
 
 /* Parse the array of diagnostics at *p into out[0..max), leaving *p past it.
    Returns how many were stored; anything but an array stores none. */
-static int parse_diag_array(const char **p, AsmDiag *out, int max) {
+static int parse_diag_array(const char **p, Diag *out, int max) {
   skip_ws(p);
   if (**p != '[') {
     skip_value(p); /* not an array: treat as no diagnostics */
@@ -424,7 +424,7 @@ static int parse_diag_array(const char **p, AsmDiag *out, int max) {
       break;
 
     if (**p == '{') {
-      AsmDiag d;
+      Diag d;
       if (parse_object(p, &d)) {
         if (n < max)
           out[n] = d;
@@ -453,22 +453,22 @@ static int parse_diag_array(const char **p, AsmDiag *out, int max) {
   return n;
 }
 
-static AsmRunStatus run_status_from(const char *s) {
+static RunStatus run_status_from(const char *s) {
   if (!strcmp(s, "assembled"))
-    return ASMRUN_ASSEMBLED;
+    return RUN_BUILT;
   if (!strcmp(s, "errors"))
-    return ASMRUN_ERRORS;
+    return RUN_ERRORS;
   if (!strcmp(s, "refused"))
-    return ASMRUN_REFUSED;
+    return RUN_REFUSED;
   if (!strcmp(s, "cancelled"))
-    return ASMRUN_CANCELLED;
-  return ASMRUN_UNKNOWN;
+    return RUN_CANCELLED;
+  return RUN_UNKNOWN;
 }
 
 /* Parse a results report at *p (which points at '{'): its fields into rep,
    its diagnostics into out[0..max).  Returns how many diagnostics were
    stored. */
-static int parse_report(const char **p, AsmReport *rep, AsmDiag *out,
+static int parse_report(const char **p, BuildReport *rep, Diag *out,
                         int max) {
   int n = 0;
 
@@ -519,8 +519,8 @@ static int parse_report(const char **p, AsmReport *rep, AsmDiag *out,
   }
 }
 
-/* Either shape of document: a results report, or nasm 1.2's bare array. */
-static int parse_document(const char *buf, AsmReport *rep, AsmDiag *out,
+/* Either shape of document: a results report, or a version 1 bare array. */
+static int parse_document(const char *buf, BuildReport *rep, Diag *out,
                           int max) {
   const char *p = buf;
   skip_ws(&p);
@@ -531,13 +531,13 @@ static int parse_document(const char *buf, AsmReport *rep, AsmDiag *out,
   return parse_diag_array(&p, out, max);
 }
 
-int asmdiag_parse_file(const char *path, AsmDiag *out, int max) {
-  AsmReport rep;
-  return asmdiag_parse_report(path, &rep, out, max);
+int report_parse_file(const char *path, Diag *out, int max) {
+  BuildReport rep;
+  return report_parse(path, &rep, out, max);
 }
 
-int asmdiag_parse_report(const char *path, AsmReport *rep, AsmDiag *out,
-                         int max) {
+int report_parse(const char *path, BuildReport *rep, Diag *out,
+                 int max) {
   if (rep)
     memset(rep, 0, sizeof(*rep));
   if (!path || !rep || !out || max <= 0)
@@ -554,8 +554,8 @@ int asmdiag_parse_report(const char *path, AsmReport *rep, AsmDiag *out,
     fclose(f);
     return -1;
   }
-  if (sz > ASMDIAG_MAX_FILE)
-    sz = ASMDIAG_MAX_FILE;
+  if (sz > DIAG_MAX_FILE)
+    sz = DIAG_MAX_FILE;
 
   char *buf = (char *)malloc((size_t)sz + 1);
   if (!buf) {
@@ -577,10 +577,10 @@ static const char *base_name(const char *path) {
   return slash ? slash + 1 : path;
 }
 
-/* See asmdiag.h.  nasm joins an INCLUDE's operand to the includer's directory,
-   so it may name a file /documents/p/sub/../inc.asm.tns while the editor holds
-   /documents/p/inc.asm.tns. */
-int asmdiag_normalize_path(const char *in, char *out, int outsz) {
+/* See buildreport.h.  A tool may join an INCLUDE's operand to the includer's
+   directory, so it may name a file /documents/p/sub/../inc.tns while the
+   editor holds /documents/p/inc.tns. */
+int report_normalize_path(const char *in, char *out, int outsz) {
   int absolute = (in[0] == '/');
   int root = absolute ? 1 : 0; /* length of the part ".." cannot remove */
   int len = 0;
@@ -632,29 +632,30 @@ int asmdiag_normalize_path(const char *in, char *out, int outsz) {
   return 1;
 }
 
-int asmdiag_same_file(const char *diag_file, const char *path) {
+int report_same_file(const char *diag_file, const char *path) {
   if (!diag_file || !path)
     return 0;
 
   char a[512], b[512];
-  if (!asmdiag_normalize_path(diag_file, a, sizeof(a)) ||
-      !asmdiag_normalize_path(path, b, sizeof(b)))
+  if (!report_normalize_path(diag_file, a, sizeof(a)) ||
+      !report_normalize_path(path, b, sizeof(b)))
     return strcmp(diag_file, path) == 0; /* too long to normalise */
   return strcmp(a, b) == 0;
 }
 
-const char *asmdiag_base_name(const char *path) {
+const char *report_base_name(const char *path) {
   return path ? base_name(path) : "";
 }
 
-void asmdiag_relative_path(const char *path, const char *from, char *out,
-                           int outsz) {
+void report_relative_path(const char *path, const char *from, char *out,
+                          int outsz) {
   char p[512], dir[512];
 
   if (outsz <= 0)
     return;
-  if (!path || !from || !asmdiag_normalize_path(path, p, sizeof(p)) ||
-      !asmdiag_normalize_path(from, dir, sizeof(dir)) || (p[0] == '/') != (dir[0] == '/'))
+  if (!path || !from || !report_normalize_path(path, p, sizeof(p)) ||
+      !report_normalize_path(from, dir, sizeof(dir)) ||
+      (p[0] == '/') != (dir[0] == '/'))
     goto base;
 
   /* the folder `from` is in, with its trailing '/' ("" for a bare name) */
@@ -692,87 +693,87 @@ void asmdiag_relative_path(const char *path, const char *from, char *out,
   return;
 
 base:
-  snprintf(out, (size_t)outsz, "%s", asmdiag_base_name(path));
+  snprintf(out, (size_t)outsz, "%s", report_base_name(path));
 }
 
-int asmdiag_in_file(const AsmDiag *d, const char *path) {
+int report_in_file(const Diag *d, const char *path) {
   if (!d || d->line < 1)
     return 0;
-  return asmdiag_same_file(d->file, path);
+  return report_same_file(d->file, path);
 }
 
-AsmDiagPlace asmdiag_locate(const AsmDiag *d, const char *path, int *line,
-                            int *col) {
+DiagPlace report_locate(const Diag *d, const char *path, int *line,
+                        int *col) {
   if (!d || !path)
-    return ASMDIAG_NOWHERE;
+    return DIAG_NOWHERE;
 
-  if (asmdiag_in_file(d, path)) {
+  if (report_in_file(d, path)) {
     *line = d->line;
     *col = d->col;
-    return ASMDIAG_AT_LINE;
+    return DIAG_AT_LINE;
   }
 
   /* The innermost INCLUDE in `path` on the way to the diagnostic's file is the
      most precise place this file can offer. */
   for (int i = d->include_count - 1; i >= 0; i--) {
-    const AsmDiagInclude *fr = &d->include_stack[i];
-    if (fr->line >= 1 && asmdiag_same_file(fr->file, path)) {
+    const DiagInclude *fr = &d->include_stack[i];
+    if (fr->line >= 1 && report_same_file(fr->file, path)) {
       *line = fr->line;
       *col = 0;
-      return ASMDIAG_AT_INCLUDE;
+      return DIAG_AT_INCLUDE;
     }
   }
 
-  return ASMDIAG_NOWHERE;
+  return DIAG_NOWHERE;
 }
 
-AsmBuildOutcome asmdiag_build_outcome(int exit_status, int ndiag) {
-  if (exit_status == ASMDIAG_NL_CANNOT_RUN)
-    return ASMBUILD_NOT_STARTED;
-  if (exit_status == ASMDIAG_NL_DECLINED)
-    return ASMBUILD_DECLINED;
+BuildOutcome report_build_outcome(int exit_status, int ndiag) {
+  if (exit_status == REPORT_NL_CANNOT_RUN)
+    return BUILD_NOT_STARTED;
+  if (exit_status == REPORT_NL_DECLINED)
+    return BUILD_DECLINED;
   if (ndiag > 0)
-    return ASMBUILD_ERRORS;
+    return BUILD_ERRORS;
 
   switch (exit_status) {
-  case ASMDIAG_EXIT_ASSEMBLED:
-    return ndiag == 0 ? ASMBUILD_OK : ASMBUILD_UNKNOWN;
-  case ASMDIAG_EXIT_NOT_RUN:
-    return ASMBUILD_NOT_RUN;
-  case ASMDIAG_EXIT_NO_REPORT:
-    return ASMBUILD_NO_REPORT;
+  case REPORT_EXIT_BUILT:
+    return ndiag == 0 ? BUILD_OK : BUILD_UNKNOWN;
+  case REPORT_EXIT_NOT_RUN:
+    return BUILD_NOT_RUN;
+  case REPORT_EXIT_NO_REPORT:
+    return BUILD_NO_REPORT;
   default:
-    return ASMBUILD_FAILED; /* errors with no usable batch, or unknown */
+    return BUILD_FAILED; /* errors with no usable batch, or unknown */
   }
 }
 
-AsmBuildOutcome asmdiag_report_outcome(int exit_status, const AsmReport *rep,
+BuildOutcome report_outcome(int exit_status, const BuildReport *rep,
                                        int ndiag) {
-  if (!rep || rep->version < 2 || exit_status == ASMDIAG_NL_CANNOT_RUN ||
-      exit_status == ASMDIAG_NL_DECLINED)
-    return asmdiag_build_outcome(exit_status, ndiag);
+  if (!rep || rep->version < 2 || exit_status == REPORT_NL_CANNOT_RUN ||
+      exit_status == REPORT_NL_DECLINED)
+    return report_build_outcome(exit_status, ndiag);
 
   switch (rep->status) {
-  case ASMRUN_ASSEMBLED:
+  case RUN_BUILT:
     /* the status agrees, or something went wrong after the report */
-    return exit_status == ASMDIAG_EXIT_ASSEMBLED ? ASMBUILD_OK
-                                                 : ASMBUILD_FAILED;
-  case ASMRUN_ERRORS:
-    return ndiag > 0 ? ASMBUILD_ERRORS : ASMBUILD_FAILED;
-  case ASMRUN_REFUSED:
-    return ASMBUILD_REFUSED;
-  case ASMRUN_CANCELLED:
-    return ASMBUILD_NOT_RUN;
+    return exit_status == REPORT_EXIT_BUILT ? BUILD_OK
+                                                 : BUILD_FAILED;
+  case RUN_ERRORS:
+    return ndiag > 0 ? BUILD_ERRORS : BUILD_FAILED;
+  case RUN_REFUSED:
+    return BUILD_REFUSED;
+  case RUN_CANCELLED:
+    return BUILD_NOT_RUN;
   default:
-    return asmdiag_build_outcome(exit_status, ndiag);
+    return report_build_outcome(exit_status, ndiag);
   }
 }
 
-int asmdiag_first_for_file(const AsmDiag *diags, int n, const char *path) {
+int report_first_for_file(const Diag *diags, int n, const char *path) {
   if (!diags || !path)
     return -1;
   for (int i = 0; i < n; i++)
-    if (asmdiag_in_file(&diags[i], path))
+    if (report_in_file(&diags[i], path))
       return i;
   return -1;
 }

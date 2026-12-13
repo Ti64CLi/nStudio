@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asmdiag.h"
+#include "buildreport.h"
 #include "project.h"
 
 #define PATH_LEN 512
@@ -85,7 +85,7 @@ static void add_symbol(Project *p, const char *name, int file, int line) {
 
 int project_find_file(const Project *p, const char *path) {
   char norm[PATH_LEN];
-  if (!path || !asmdiag_normalize_path(path, norm, sizeof(norm)))
+  if (!path || !report_normalize_path(path, norm, sizeof(norm)))
     return -1;
   for (int f = 0; f < p->nfiles; f++)
     if (strcmp(project_path(p, f), norm) == 0)
@@ -200,7 +200,7 @@ static unsigned scan_file(Project *p, int f, PendingList *children) {
       add_symbol(p, name, f, n);
     if (p->lang->include_operand(line, operand, sizeof(operand)) &&
         p->lang->resolve_include(path, operand, resolved, sizeof(resolved)) &&
-        asmdiag_normalize_path(resolved, norm, sizeof(norm))) {
+        report_normalize_path(resolved, norm, sizeof(norm))) {
       h = hash_path(h, norm);
       if (children && !pending_push(children, norm, f, n))
         p->incomplete = 1;
@@ -237,7 +237,7 @@ int project_open(Project *p, const char *root) {
   while (pending.n > 0) {
     Pending it = pending.items[--pending.n];
     char norm[PATH_LEN];
-    int ok = asmdiag_normalize_path(it.path, norm, sizeof(norm));
+    int ok = report_normalize_path(it.path, norm, sizeof(norm));
     free(it.path);
     if (!ok) {
       p->incomplete = 1;

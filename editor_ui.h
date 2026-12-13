@@ -8,9 +8,6 @@
  * cursor or the open file - acting on the result, including any read-only
  * confirmation, is the caller's job.  That separation is what keeps them out
  * of editor.c.
- *
- * The ARM reference windows are drawn in the same file but belong to the ARM
- * language: see asmui.h.
  */
 #ifndef EDITOR_UI_H_INCLUDED
 #define EDITOR_UI_H_INCLUDED

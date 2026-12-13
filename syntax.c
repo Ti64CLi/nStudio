@@ -22,11 +22,11 @@
 static uint16_t role_colour(unsigned char role) {
   switch (role) {
   case LANG_KEYWORD:
-    return settings_col(g_settings.syn.mnem);
-  case LANG_REGISTER:
-    return settings_col(g_settings.syn.reg);
+    return settings_col(g_settings.syn.keyword);
+  case LANG_BUILTIN:
+    return settings_col(g_settings.syn.builtin);
   case LANG_NUMBER:
-    return settings_col(g_settings.syn.imm);
+    return settings_col(g_settings.syn.number);
   case LANG_LABEL:
     return settings_col(g_settings.syn.label);
   case LANG_COMMENT:
@@ -50,7 +50,7 @@ static uint16_t role_colour(unsigned char role) {
  * stays readable in practice.
  *
  * The three colours are configurable in Settings.  Their defaults are the
- * register, immediate and directive colours of each theme, which is what the
+ * built-in, number and directive colours of each theme, which is what the
  * depths borrowed before they had settings of their own - so an existing
  * configuration keeps the appearance it had.
  */
@@ -87,11 +87,6 @@ static unsigned char *roles_for(int n) {
   return roles_dyn;
 }
 
-static int is_word_char(char c) {
-  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
-         (c >= 'a' && c <= 'z') || c == '_';
-}
-
 void render_line_highlighted(const Language *lang, const char *line_buf,
                              int px, int py, uint16_t bg, int col_off,
                              int max_w) {
@@ -108,7 +103,7 @@ void render_line_highlighted(const Language *lang, const char *line_buf,
     int n = col_off + max_w / GFX_CHAR_W + 1;
     if (n > len)
       n = len;
-    while (n < len && is_word_char(line_buf[n]))
+    while (n < len && lang_is_word_char(lang, line_buf[n]))
       n++; /* never half a word: it would be read as another */
 
     unsigned char *buf = roles_for(n);

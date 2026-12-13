@@ -6,7 +6,6 @@
  * leads back.  Part of the editor (editor_int.h).
  */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,15 +60,34 @@ void jump_stack_clear(void) { g_jumps.count = 0; }
    bytes included, so that it is not truncated and round-trips too; *binary
    then says so, and it opens read-only. */
 GbLoadResult load_file(const char *path, GapBuf *g, int *crlf,
-                              int *binary) {
+                       int *binary) {
   return gb_load_file(g, path, GB_GUESS, crlf, binary);
 }
 
 /* Start an empty program in `lang`, read as that language reads files. */
 static void program_start(const Language *lang) {
   g_prog.lang = lang;
+  g_prog.chosen = 0;
   project_close(&g_prog.project);
   project_init(&g_prog.project, lang_project(lang));
+}
+
+/* A new program starts without the previous one's diagnostics, and is the
+   one built only if its root is. */
+static void program_started(void) {
+  diag_nav_reset();
+  const char *root = project_root(&g_prog.project);
+  g_prog.root_is_built = root && strcmp(root, g_prog.built_root) == 0;
+}
+
+/* Make the open file the root of a new program in `lang`, as the user chose
+   (Open As). */
+static void program_choose(const Language *lang) {
+  program_start(lang);
+  if (g_doc.path[0])
+    project_open(&g_prog.project, g_doc.path);
+  g_prog.chosen = 1;
+  program_started();
 }
 
 /*
@@ -81,7 +99,8 @@ static void program_start(const Language *lang) {
  */
 int program_follow(void) {
   if (g_doc.path[0] == '\0') {
-    if (!project_root(&g_prog.project) && g_prog.lang == lang_default())
+    if (!project_root(&g_prog.project) &&
+        (g_prog.chosen || g_prog.lang == lang_default()))
       return 0;
     program_start(lang_default());
   } else if (project_find_file(&g_prog.project, g_doc.path) >= 0) {
@@ -90,17 +109,42 @@ int program_follow(void) {
     program_start(lang_for_path(g_doc.path));
     project_open(&g_prog.project, g_doc.path);
   }
-  diag_nav_reset();
-  const char *root = project_root(&g_prog.project);
-  g_prog.root_is_built = root && strcmp(root, g_prog.built_root) == 0;
+  program_started();
   return 1;
+}
+
+/* Read the open file as a language chosen from a list, whatever its name
+   says: it then roots a program in that language, until a file outside that
+   program is opened. */
+void editor_open_as(void) {
+  enum { MAX_LANGS = 16 };
+  static char text[MAX_LANGS][48];
+  const char *rows[MAX_LANGS];
+  int n = lang_count() < MAX_LANGS ? lang_count() : MAX_LANGS;
+  int current = 0;
+  for (int i = 0; i < n; i++) {
+    const Language *l = lang_at(i);
+    snprintf(text[i], sizeof(text[i]), "%s%s", l->name,
+             l == g_prog.lang ? "  (current)" : "");
+    rows[i] = text[i];
+    if (l == g_prog.lang)
+      current = i;
+  }
+
+  int sel = list_pick("Open As", rows, NULL, n, current,
+                      "Enter:read as  Esc:cancel");
+  if (sel < 0 || lang_at(sel) == g_prog.lang)
+    return;
+  program_choose(lang_at(sel));
+  snprintf(g_status.text, sizeof(g_status.text), " Reading as %s",
+           g_prog.lang->name);
 }
 
 /* Say that `path` could not be opened.  It is never shown as an empty buffer
    instead, since saving that would replace the file with nothing. */
 void load_failed_alert(const char *path) {
   char line[288];
-  snprintf(line, sizeof(line), "Could not open %s.", asmdiag_base_name(path));
+  snprintf(line, sizeof(line), "Could not open %s.", report_base_name(path));
   const char *body[] = {line, "Not enough memory, or the file could",
                         "not be read in full."};
   gfx_window_alert("Open", body, 3, "OK");
@@ -218,11 +262,12 @@ void editor_open_file(void) {
     strncpy(start_dir, g_settings.last_dir, sizeof(start_dir) - 1);
 
   char newpath[1024] = "";
-  if (!browser_pick_file(start_dir, 1, newpath, sizeof(newpath)))
+  if (!browser_pick_file(start_dir, lang_is_source, newpath,
+                         sizeof(newpath)))
     return;
 
   if (editor_switch_to(newpath))
-    jump_stack_clear(); /* picking a file is starting elsewhere, not navigating */
+    jump_stack_clear(); /* picking a file starts elsewhere: no navigating */
 }
 
 /* Save As: pick a directory, then enter a filename; saves as dir/name.tns.
@@ -268,9 +313,9 @@ int editor_save_as(void) {
 
   char newpath[2048];
 
-  if (!strchr(fname, '.')) {
-    snprintf(newpath, sizeof(newpath), "%s/%s.%s.tns", destdir, fname,
-             g_settings.asm_extension);
+  const char *ext = g_prog.lang->extension ? g_prog.lang->extension() : "";
+  if (!strchr(fname, '.') && ext[0]) {
+    snprintf(newpath, sizeof(newpath), "%s/%s.%s.tns", destdir, fname, ext);
   } else {
     int len = strlen(fname);
     if (len >= 4 && strcmp(fname + len - 4, ".tns") == 0) {
@@ -286,9 +331,15 @@ int editor_save_as(void) {
     g_doc.modified = 0;
     g_doc.saved = 1;
     /* Under its new name the file is in the program only if the program
-       already included that name; otherwise it roots a new one. */
+       already included that name; otherwise it roots a new one - in the
+       language the user chose, if they did, whatever the new name says. */
+    const Language *chosen = g_prog.chosen ? g_prog.lang : NULL;
     if (!program_follow())
       project_file_saved(&g_prog.project, g_doc.path);
+    else if (chosen && chosen != g_prog.lang)
+      program_choose(chosen);
+    else if (chosen)
+      g_prog.chosen = 1;
     return 1;
   }
   const char *body[] = {"Could not write to the specified path.",
@@ -326,7 +377,7 @@ int editor_do_save(void) {
  * or unreadable, or the user chose to stay.
  */
 int program_open_at(const char *path, int line, int col) {
-  if (asmdiag_same_file(path, g_doc.path)) {
+  if (report_same_file(path, g_doc.path)) {
     jump_push();
     editor_goto_line_col(line, col);
     return 1;
@@ -335,7 +386,7 @@ int program_open_at(const char *path, int line, int col) {
   /* copied first: saving may re-read the program, and `path` with it */
   char target[sizeof(g_doc.path)];
   struct stat st;
-  if (!asmdiag_normalize_path(path, target, sizeof(target)) ||
+  if (!report_normalize_path(path, target, sizeof(target)) ||
       stat(target, &st) != 0)
     return 0;
 
@@ -360,8 +411,8 @@ int program_open_at(const char *path, int line, int col) {
 
 /* Program file `f`, named from the open file's folder. */
 static void program_file_name(int f, char *out, int outsz) {
-  asmdiag_relative_path(project_path(&g_prog.project, f), g_doc.path, out,
-                        outsz);
+  report_relative_path(project_path(&g_prog.project, f), g_doc.path, out,
+                       outsz);
 }
 
 /* "program" when the open file is not all there is, "file" otherwise. */
@@ -385,8 +436,8 @@ static int line_label(const char *line, char *out, int outsz) {
 }
 
 /* Line (0-based) of the open file's definition of `name`, or -1.
-   Case-sensitive, as the program index is: for nasm, "LOOP" does not refer
-   to "loop", and saying it does would contradict the assembler. */
+   Case-sensitive, as the program index is: in ARM, "LOOP" does not refer
+   to "loop", and saying it does would contradict the build tool. */
 static int buffer_label_line(const char *name) {
   char found[MAX_LABEL_LEN];
   for (int row = 0; row < num_lines; row++) {
@@ -485,9 +536,9 @@ int editor_label_browser(void) {
 /* ================================================================
  * Follow an INCLUDE
  *
- * The directive is read and its file resolved by the language's rules (for
- * ARM, exactly as nasm does - see nasmlink.h), so the file opened here is the
- * one that gets built.
+ * The directive is read and its file resolved by the language's rules,
+ * exactly as its build tool does, so the file opened here is the one that
+ * gets built.
  * ================================================================ */
 
 
@@ -499,14 +550,14 @@ static int editor_follow_include(void) {
   char operand[256];
   extract_line(g_view.cursor_row);
   if (lang_project(g_prog.lang)->include_operand(line_scratch, operand,
-                                            sizeof(operand)) == 0)
+                                                 sizeof(operand)) == 0)
     return 0;
 
   if (g_diag.cur >= 0 && g_diag.cur < g_diag.nav_count && !g_diag.gap) {
-    const AsmDiag *d = &g_diag.items[g_diag.nav[g_diag.cur]];
+    const Diag *d = &g_diag.items[g_diag.nav[g_diag.cur]];
     int line, col;
     if (d->line >= 1 &&
-        asmdiag_locate(d, g_doc.path, &line, &col) == ASMDIAG_AT_INCLUDE &&
+        report_locate(d, g_doc.path, &line, &col) == DIAG_AT_INCLUDE &&
         line == g_view.cursor_row + 1) {
       diag_jump_to_nav(g_diag.cur, 1);
       return 1;
@@ -515,7 +566,7 @@ static int editor_follow_include(void) {
 
   char path[1024];
   if (!lang_project(g_prog.lang)->resolve_include(g_doc.path, operand, path,
-                                             sizeof(path))) {
+                                                  sizeof(path))) {
     static const char *body[] = {"That include path is too long to open."};
     gfx_window_alert("Follow Include", body, 1, "OK");
     return 1;
@@ -556,11 +607,10 @@ static int word_under_cursor(char *out, int outsz) {
   int col = g_view.cursor_col > len ? len : g_view.cursor_col;
 
   int ws = col;
-  while (ws > 0 &&
-         (isalnum((unsigned char)line[ws - 1]) || line[ws - 1] == '_'))
+  while (ws > 0 && lang_is_word_char(g_prog.lang, line[ws - 1]))
     ws--;
   int we = col;
-  while (we < len && (isalnum((unsigned char)line[we]) || line[we] == '_'))
+  while (we < len && lang_is_word_char(g_prog.lang, line[we]))
     we++;
 
   int wlen = we - ws;
@@ -663,7 +713,7 @@ void editor_jump_back(void) {
       /* Gone since we left it; drop the mark rather than fail repeatedly. */
       g_jumps.count--;
       snprintf(g_status.text, sizeof(g_status.text), " %s is no longer there",
-               asmdiag_base_name(mark.path));
+               report_base_name(mark.path));
       return;
     }
     if (g_doc.modified) {
@@ -693,7 +743,7 @@ void editor_jump_back(void) {
  * Every mention of a label in the program, wherever it appears as a whole
  * identifier - branch targets, operands, EQU right-hand sides: the open file
  * from its buffer, the others from disk.  The rule is the language's,
- * case-sensitive and word-bounded like nasm's labels, so a label named "loop"
+ * case-sensitive and word-bounded like ARM's labels, so a label named "loop"
  * is found neither inside "loopback" nor as "LOOP".
  * ================================================================ */
 #define MAX_REFS 256

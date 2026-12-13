@@ -9,11 +9,11 @@
  *
  * Nothing here knows a language.  What an include looks like, how it is
  * resolved, what a line defines and what it mentions all come from a
- * ProjectLang (asmlang.h has nasm's), so another language only needs another
+ * ProjectLang (lang_arm.c gives ARM's), so another language only needs another
  * description.  Every file is read from disk; the editor overlays the one it
  * has open, whose unsaved text the index cannot see.
  *
- * Paths are kept normalised (asmdiag_normalize_path), so the same file is
+ * Paths are kept normalised (report_normalize_path), so the same file is
  * always the same string.  No editor or Ndless dependency: the unit tests
  * cover it on the build machine.
  */

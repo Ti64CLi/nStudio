@@ -26,9 +26,9 @@ int gfx_window_exec(GfxWindow *win) {
   return -1;
 }
 
-int browser_pick_file(const char *start_dir, int filter_asm, char *out,
-                      int outsz) {
-  (void)start_dir; (void)filter_asm; (void)out; (void)outsz;
+int browser_pick_file(const char *start_dir, int (*is_source)(const char *),
+                      char *out, int outsz) {
+  (void)start_dir; (void)is_source; (void)out; (void)outsz;
   return 0;
 }
 

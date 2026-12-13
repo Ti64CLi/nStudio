@@ -26,29 +26,32 @@
  * Files
  * ---------------------------------------------------------------- */
 
-/* A source is named ".<ext>.tns" or bare ".<ext>", <ext> being the ASM
-   Extension of Preferences: the rule nasm applies to decide what it warns
-   about.  With no extension set, every file is a source. */
-static int arm_claims(const char *path) {
-  const char *base = strrchr(path, '/');
-  base = base ? base + 1 : path;
-  int nlen = (int)strlen(base);
-  int elen = (int)strlen(g_settings.asm_extension);
-  if (elen == 0)
-    return 1;
+static const char *arm_extension(void) {
+  return settings_text(&nasm_settings[NASM_SET_EXTENSION]);
+}
 
+/* Is `base` named ".<ext>.tns" or bare ".<ext>", whatever the case? */
+static int named_ext(const char *base, const char *ext) {
+  int nlen = (int)strlen(base);
   char suf[64];
-  snprintf(suf, sizeof(suf), ".%s.tns", g_settings.asm_extension);
+  snprintf(suf, sizeof(suf), ".%s.tns", ext);
   int sl = (int)strlen(suf);
   if (nlen >= sl && strcasecmp(base + nlen - sl, suf) == 0)
     return 1;
-
-  snprintf(suf, sizeof(suf), ".%s", g_settings.asm_extension);
+  snprintf(suf, sizeof(suf), ".%s", ext);
   sl = (int)strlen(suf);
-  if (nlen >= sl && strcasecmp(base + nlen - sl, suf) == 0)
-    return 1;
+  return nlen >= sl && strcasecmp(base + nlen - sl, suf) == 0;
+}
 
-  return 0;
+/* A source is named after the extension of Preferences - the rule nasm
+   applies to decide what it warns about - and an included file ".inc", which
+   nasm takes under any name.  With no extension set, every file is a
+   source. */
+static int arm_claims(const char *path) {
+  const char *base = strrchr(path, '/');
+  base = base ? base + 1 : path;
+  const char *ext = arm_extension();
+  return ext[0] == '\0' || named_ext(base, ext) || named_ext(base, "inc");
 }
 
 /* ----------------------------------------------------------------
@@ -166,7 +169,9 @@ static void arm_help(const char *line, int len, int col) {
  * Building, with nasm
  * ---------------------------------------------------------------- */
 
-static const char *arm_tool_path(void) { return g_settings.nasm_path; }
+static const char *arm_tool_path(void) {
+  return settings_text(&nasm_settings[NASM_SET_PATH]);
+}
 
 static const LangFormat arm_formats[] = {{"zehn", "Zehn"}, {"prg", "PRG"}};
 
@@ -176,7 +181,7 @@ static const char *const arm_format_help[] = {
 
 /* Build Format in Preferences: Zehn, PRG, or ask each time. */
 static int arm_format(void) {
-  int fmt = g_settings.build_format;
+  int fmt = *settings_choice(&nasm_settings[NASM_SET_FORMAT]);
   return (fmt == 0 || fmt == 1) ? fmt : -1;
 }
 
@@ -186,7 +191,9 @@ static int arm_format(void) {
 static int arm_command(const char *src, const char *format, const char *report,
                        const void *fb, char ***argv) {
   static NasmInvocation inv;
-  if (!nasmlink_invocation(&inv, src, g_settings.nasm_args, report, format, fb))
+  if (!nasmlink_invocation(&inv, src,
+                           settings_text(&nasm_settings[NASM_SET_ARGS]), report,
+                           format, fb))
     return 0;
   *argv = inv.argv;
   return inv.argc;
@@ -214,6 +221,10 @@ static const LangBuild arm_build = {
 const Language lang_arm = {
     .name = "ARM assembly",
     .claims = arm_claims,
+    .extension = arm_extension,
+    .word_chars = "_",
+    .settings = nasm_settings,
+    .nsettings = NASM_NSETTINGS,
     .classify = asmlang_classify,
     .hint = arm_hint,
     .project = &asmlang_project,

@@ -1,4 +1,6 @@
-# the filter shows sources only; Tab shows every file
+# the filter shows sources only - here the ARM program and the file it
+# includes; Tab shows every file
 has Tab:all files  Enter:open  Esc:cancel
 has util.inc.tns
-has Tab:*.asm.tns  Enter:open  Esc:cancel
+final tool.sh
+final Tab:sources  Enter:open  Esc:cancel

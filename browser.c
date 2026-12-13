@@ -10,7 +10,6 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <libndls.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +17,6 @@
 
 #include "browser.h"
 #include "gfx.h"
-#include "settings.h"
 
 #define BR_MAX_ENTRIES 512
 #define BR_NAME_MAX 256
@@ -43,33 +41,9 @@ typedef struct {
 static BrEntry *br_entries = NULL;
 static int br_nentries;
 
-static int endswith_ci(const char *s, const char *suffix) {
-  size_t sl = strlen(s), pl = strlen(suffix);
-  if (pl > sl)
-    return 0;
-  s += sl - pl;
-  while (*suffix) {
-    if (tolower((unsigned char)*s) != tolower((unsigned char)*suffix))
-      return 0;
-    s++;
-    suffix++;
-  }
-  return 1;
-}
-
-/* An asm source name matches ".<ext>.tns" or bare ".<ext>"
-   (the nasm assembler accepts both).  With no extension configured every
-   file is a source, as it is for the editor and for nasm. */
-static int br_is_asm_name(const char *name) {
-  char suf[48];
-  if (!g_settings.asm_extension[0])
-    return 1;
-  snprintf(suf, sizeof(suf), ".%s.tns", g_settings.asm_extension);
-  if (endswith_ci(name, suf))
-    return 1;
-  snprintf(suf, sizeof(suf), ".%s", g_settings.asm_extension);
-  return endswith_ci(name, suf);
-}
+/* Which files are sources, when the listing shows only those; NULL when
+   there is no telling, and every file is listed. */
+static int (*br_is_source)(const char *name);
 
 /* Directories first, then case-insensitive name order. */
 static int br_cmp(const void *a, const void *b) {
@@ -89,7 +63,7 @@ static int br_cmp(const void *a, const void *b) {
 }
 
 /* Returns 1 if the directory could be read (list may still be empty). */
-static int br_load_dir(const char *path, int pick_dir, int filter_asm) {
+static int br_load_dir(const char *path, int pick_dir, int filtered) {
   br_nentries = 0;
   DIR *d = opendir(path);
   if (!d)
@@ -109,7 +83,7 @@ static int br_load_dir(const char *path, int pick_dir, int filter_asm) {
 
     if (pick_dir && !is_dir)
       continue;
-    if (!is_dir && !pick_dir && filter_asm && !br_is_asm_name(de->d_name))
+    if (!is_dir && !pick_dir && filtered && !br_is_source(de->d_name))
       continue;
 
     BrEntry *e = &br_entries[br_nentries];
@@ -125,7 +99,7 @@ static int br_load_dir(const char *path, int pick_dir, int filter_asm) {
 }
 
 static void br_draw(const char *cwd, int sel, int scroll, int pick_dir,
-                    int has_parent, int filter_asm) {
+                    int has_parent, int filtered) {
   uint16_t BG = g_default_theme.bg;
   uint16_t FG = g_default_theme.fg;
   uint16_t SEL_BG = g_default_theme.accent;
@@ -195,28 +169,25 @@ static void br_draw(const char *cwd, int sel, int scroll, int pick_dir,
   gfx_hline(BR_WIN_X + 1, hy, BR_WIN_W - 2, BD);
   gfx_fillrect(BR_WIN_X + 1, hy + 1, BR_WIN_W - 2, BR_HINT_H - 1, BG);
 
-  char hint_buf[128];
   const char *hint;
   if (pick_dir) {
     hint = "Tab:save here  Enter:open  Esc:cancel";
-  } else if (!g_settings.asm_extension[0]) {
+  } else if (!br_is_source) {
     hint = "Enter:open  Esc:cancel"; /* nothing to filter on */
-  } else if (filter_asm) {
+  } else if (filtered) {
     hint = "Tab:all files  Enter:open  Esc:cancel";
   } else {
-    snprintf(hint_buf, sizeof(hint_buf), "Tab:*.%s.tns  Enter:open  Esc:cancel",
-             g_settings.asm_extension);
-    hint = hint_buf;
+    hint = "Tab:sources  Enter:open  Esc:cancel";
   }
   gfx_drawstr_clipped(BR_WIN_X + 4, hy + 2, hint, DIM_FG, BG, BR_WIN_W - 8);
 
   gfx_flip();
 }
 
-static int br_browse(const char *start, int pick_dir, int filter_asm,
+static int br_browse(const char *start, int pick_dir, int filtered,
                      char *out, int outsz);
 
-static int br_run(const char *start, int pick_dir, int filter_asm, char *out,
+static int br_run(const char *start, int pick_dir, int filtered, char *out,
                   int outsz) {
   br_entries = malloc(BR_MAX_ENTRIES * sizeof(BrEntry));
   br_nentries = 0;
@@ -227,7 +198,7 @@ static int br_run(const char *start, int pick_dir, int filter_asm, char *out,
     return 0;
   }
 
-  int picked = br_browse(start, pick_dir, filter_asm, out, outsz);
+  int picked = br_browse(start, pick_dir, filtered, out, outsz);
 
   free(br_entries);
   br_entries = NULL;
@@ -236,18 +207,18 @@ static int br_run(const char *start, int pick_dir, int filter_asm, char *out,
   return picked;
 }
 
-static int br_browse(const char *start, int pick_dir, int filter_asm,
+static int br_browse(const char *start, int pick_dir, int filtered,
                      char *out, int outsz) {
   char cwd[512];
   strncpy(cwd, start && start[0] ? start : "/documents", sizeof(cwd) - 1);
   cwd[sizeof(cwd) - 1] = '\0';
 
-  if (!br_load_dir(cwd, pick_dir, filter_asm) &&
+  if (!br_load_dir(cwd, pick_dir, filtered) &&
       strcmp(cwd, "/documents") != 0) {
     /* Unreadable start directory: fall back to /documents. */
     strncpy(cwd, "/documents", sizeof(cwd) - 1);
     cwd[sizeof(cwd) - 1] = '\0';
-    br_load_dir(cwd, pick_dir, filter_asm);
+    br_load_dir(cwd, pick_dir, filtered);
   }
 
   int has_parent = (strcmp(cwd, "/") != 0);
@@ -258,7 +229,7 @@ static int br_browse(const char *start, int pick_dir, int filter_asm,
 
   while (any_key_pressed())
     msleep(20);
-  br_draw(cwd, sel, scroll, pick_dir, has_parent, filter_asm);
+  br_draw(cwd, sel, scroll, pick_dir, has_parent, filtered);
 
   for (;;) {
     NavAction nav = gfx_poll_nav();
@@ -281,10 +252,12 @@ static int br_browse(const char *start, int pick_dir, int filter_asm,
         out[outsz - 1] = '\0';
         return 1;
       }
-      filter_asm = !filter_asm;
-      br_load_dir(cwd, pick_dir, filter_asm);
-      sel = has_parent ? -1 : 0;
-      scroll = 0;
+      if (br_is_source) { /* else there is nothing to filter on */
+        filtered = !filtered;
+        br_load_dir(cwd, pick_dir, filtered);
+        sel = has_parent ? -1 : 0;
+        scroll = 0;
+      }
 
     } else if (nav == NAV_UP) {
       if (sel == 0 && has_parent)
@@ -314,12 +287,12 @@ static int br_browse(const char *start, int pick_dir, int filter_asm,
           *slash = '\0';
         else
           strcpy(cwd, "/");
-        br_load_dir(cwd, pick_dir, filter_asm);
+        br_load_dir(cwd, pick_dir, filtered);
         has_parent = (strcmp(cwd, "/") != 0);
         vis_rows = BR_ROWS_VIS - (has_parent ? 1 : 0);
         sel = has_parent ? -1 : 0;
         scroll = 0;
-        br_draw(cwd, sel, scroll, pick_dir, has_parent, filter_asm);
+        br_draw(cwd, sel, scroll, pick_dir, has_parent, filtered);
         continue;
       }
 
@@ -332,7 +305,7 @@ static int br_browse(const char *start, int pick_dir, int filter_asm,
         else
           snprintf(cwd + strlen(cwd), sizeof(cwd) - strlen(cwd), "/%s",
                    br_entries[sel].name);
-        br_load_dir(cwd, pick_dir, filter_asm);
+        br_load_dir(cwd, pick_dir, filtered);
         has_parent = (strcmp(cwd, "/") != 0);
         vis_rows = BR_ROWS_VIS - (has_parent ? 1 : 0);
         sel = has_parent ? -1 : 0;
@@ -346,13 +319,14 @@ static int br_browse(const char *start, int pick_dir, int filter_asm,
         return 1;
       }
     }
-    br_draw(cwd, sel, scroll, pick_dir, has_parent, filter_asm);
+    br_draw(cwd, sel, scroll, pick_dir, has_parent, filtered);
   }
 }
 
-int browser_pick_file(const char *start_dir, int filter_asm, char *out,
-                      int outsz) {
-  return br_run(start_dir, 0, filter_asm, out, outsz);
+int browser_pick_file(const char *start_dir, int (*is_source)(const char *),
+                      char *out, int outsz) {
+  br_is_source = is_source;
+  return br_run(start_dir, 0, is_source != NULL, out, outsz);
 }
 
 int browser_pick_dir(const char *start_dir, char *out, int outsz) {

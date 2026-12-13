@@ -1,0 +1,4 @@
+menu right 3*down enter snap   # File > Open As
+up enter snap
+menu 5*down right enter esc    # Settings > Preferences, closed unchanged
+menu snap

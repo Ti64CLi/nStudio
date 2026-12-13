@@ -1,6 +1,7 @@
 /*
  * nasmlink.h
- * How nStudio calls nasm, and the rules it shares with it.
+ * How nStudio calls nasm, the rules it shares with it, and the settings it
+ * keeps for it.
  *
  * Each function here mirrors something nasm does - the command line it parses,
  * the name it gives the program it builds, the way it reads and resolves an
@@ -12,6 +13,22 @@
 #define NASMLINK_H_INCLUDED
 
 #include <stddef.h>
+
+#include "settings.h"
+
+/*
+ * The ARM language's settings (settings.h), under the keys nasm reads from
+ * the same file - so they keep their names - in this order:
+ */
+enum {
+  NASM_SET_EXTENSION, /* a source is named ".<it>.tns" or ".<it>"; "" for any
+                         name.  nasm warns about any other name it is given */
+  NASM_SET_PATH,      /* where nasm is */
+  NASM_SET_ARGS,      /* the user's own arguments for it */
+  NASM_SET_FORMAT,    /* what to build: Zehn, PRG, or ask each time */
+  NASM_NSETTINGS
+};
+extern const SettingDef nasm_settings[NASM_NSETTINGS];
 
 /*
  * Where nasm will put the program it builds from `src`.
@@ -41,8 +58,9 @@ int nasmlink_output_path(const char *src, char *out, size_t outsz);
  *
  * nasm 1.3 then shows nothing and writes a results report; an older nasm
  * ignores those three options and asks and shows as it always has (see
- * asmdiag.h).  The user's extra arguments are split on blanks (no quoting), at
- * most 16 of them, and come first, so nStudio's own options win any clash.
+ * buildreport.h).  The user's extra arguments are split on blanks (no
+ * quoting), at most 16 of them, and come first, so nStudio's own options win
+ * any clash.
  * `format` is "zehn" or "prg", or NULL to leave the choice to nasm.  `fb` is
  * the caller's framebuffer, which an older nasm copies so the editor stays
  * visible behind its dialogs; it is passed as a decimal address because

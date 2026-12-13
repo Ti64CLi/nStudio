@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "nasmlink.h"
 #include "settings.h"
 
 static void write_settings(void) {
@@ -20,11 +21,12 @@ static void write_settings(void) {
   s->tab_width = 6;
   s->auto_indent = 0;
   s->syntax_highlight = 0;
-  strcpy(s->asm_extension, "s");
-  strcpy(s->nasm_path, "/documents/tools/nasm.tns");
-  strcpy(s->nasm_args, "--first --second");
+  strcpy(settings_text(&nasm_settings[NASM_SET_EXTENSION]), "s");
+  strcpy(settings_text(&nasm_settings[NASM_SET_PATH]),
+         "/documents/tools/nasm.tns");
+  strcpy(settings_text(&nasm_settings[NASM_SET_ARGS]), "--first --second");
   strcpy(s->last_dir, "/documents/start");
-  s->build_format = 1;
+  *settings_choice(&nasm_settings[NASM_SET_FORMAT]) = 1;
   s->error_list = 0;
 
   s->theme = 2; /* custom, so the colours below are kept as they are */
@@ -37,14 +39,14 @@ static void write_settings(void) {
   s->ui_accent = 7;
   s->ui_accent_text = 8;
   s->ui_item_bg = 9;
-  s->syn.mnem = 10;
-  s->syn.reg = 11;
-  s->syn.imm = 12;
+  s->syn.keyword = 10;
+  s->syn.builtin = 11;
+  s->syn.number = 12;
   s->syn.label = 13;
   s->syn.comment = 14;
   s->syn.directive = 15;
   s->syn.string = 16;
-  s->syn.normal = 17;
+  s->syn.text = 17;
   s->syn.bracket1 = 18;
   s->syn.bracket2 = 19;
   s->syn.bracket3 = 20;
@@ -59,20 +61,25 @@ static void dump_settings(void) {
   printf("tab_width=%d\nauto_indent=%d\nsyntax_highlight=%d\n", s->tab_width,
          s->auto_indent, s->syntax_highlight);
   printf("asm_extension=%s\nnasm_path=%s\nnasm_args=%s\nlast_dir=%s\n",
-         s->asm_extension, s->nasm_path, s->nasm_args, s->last_dir);
-  printf("build_format=%d\nerror_list=%d\n", s->build_format, s->error_list);
+         settings_text(&nasm_settings[NASM_SET_EXTENSION]),
+         settings_text(&nasm_settings[NASM_SET_PATH]),
+         settings_text(&nasm_settings[NASM_SET_ARGS]), s->last_dir);
+  printf("build_format=%d\nerror_list=%d\n",
+         *settings_choice(&nasm_settings[NASM_SET_FORMAT]), s->error_list);
   printf("theme=%d\n", s->theme);
   printf("ui=%d %d %d %d %d %d %d %d %d\n", s->ui_bg, s->ui_fg,
          s->ui_border_light, s->ui_border_dark, s->ui_title_bg, s->ui_title_fg,
          s->ui_accent, s->ui_accent_text, s->ui_item_bg);
-  printf("syn=%d %d %d %d %d %d %d %d\n", s->syn.mnem, s->syn.reg, s->syn.imm,
-         s->syn.label, s->syn.comment, s->syn.directive, s->syn.string,
-         s->syn.normal);
+  printf("syn=%d %d %d %d %d %d %d %d\n", s->syn.keyword, s->syn.builtin,
+         s->syn.number, s->syn.label, s->syn.comment, s->syn.directive,
+         s->syn.string, s->syn.text);
   printf("brackets=%d %d %d\n", s->syn.bracket1, s->syn.bracket2,
          s->syn.bracket3);
 }
 
 int main(int argc, char **argv) {
+  /* as nStudio does at startup, for the ARM language */
+  settings_declare("ARM assembly", nasm_settings, NASM_NSETTINGS);
   if (argc == 2 && strcmp(argv[1], "write") == 0) {
     write_settings();
     return 0;

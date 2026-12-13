@@ -48,8 +48,8 @@ void gfx_deinit(void) {
     gfx_initialised = 0;
   }
 }
-/* Unconditionally reclaim the LCD after a child program (e.g. nasm via
-   nl_exec) may have changed the screen mode.  Unlike gfx_init, this
+/* Unconditionally reclaim the LCD after a child program (e.g. a build tool
+   run by nl_exec) may have changed the screen mode.  Unlike gfx_init, this
    ignores the initialised flag. */
 void gfx_reinit(void) {
   lcd_init(SCR_320x240_565);

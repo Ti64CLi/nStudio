@@ -26,6 +26,7 @@ static void menus_build(void);
 #define MENU_LINE_ENDING (-100)
 #define MENU_CLOSE (-101)
 #define MENU_PREFERENCES (-102)
+#define MENU_OPEN_AS (-103)
 
 #define MENU_MAX 6
 #define MENU_MAX_ITEMS 10
@@ -72,6 +73,7 @@ static void menus_build(void) {
   menu_add(m, "Save (Ctrl+S)", ACT_SAVE);
   menu_add(m, "Save As (Ctrl+Shift+S)", ACT_SAVE_AS);
   menu_add(m, "Open (Ctrl+O)", ACT_OPEN);
+  menu_add(m, "Open As...", MENU_OPEN_AS);
   menu_add(m, "---", MENU_SEPARATOR);
   menu_add(m, le_label, MENU_LINE_ENDING);
   menu_add(m, "---", MENU_SEPARATOR);
@@ -118,9 +120,9 @@ static void menus_build(void) {
     /* Names what Ctrl+B builds when that is not the open file. */
     const char *verb = g_prog.lang->build->verb;
     const char *target = build_target();
-    if (target[0] && !asmdiag_same_file(target, g_doc.path))
+    if (target[0] && !report_same_file(target, g_doc.path))
       snprintf(build_label, sizeof(build_label), "%s %.20s (Ctrl+B)", verb,
-               asmdiag_base_name(target));
+               report_base_name(target));
     else
       snprintf(build_label, sizeof(build_label), "%s (Ctrl+B)", verb);
 
@@ -222,8 +224,10 @@ static void menu_draw(int top_sel, int sub_sel, int in_sub) {
 
 /* The language may no longer be the one that claims the program's root:
    Preferences decide which names a language takes.  The program is then read
-   again, from the open file. */
+   again, from the open file - unless the user chose its language. */
 static void language_recheck(void) {
+  if (g_prog.chosen)
+    return; /* the user's choice, not the name's */
   const char *root = project_root(&g_prog.project);
   if ((root ? lang_for_path(root) : lang_default()) == g_prog.lang)
     return;
@@ -255,6 +259,9 @@ static int menu_dispatch(int top, int sub) {
     break;
   case ACT_OPEN:
     editor_open_file();
+    break;
+  case MENU_OPEN_AS:
+    editor_open_as();
     break;
   case MENU_LINE_ENDING:
     g_doc.crlf = !g_doc.crlf;

@@ -3,7 +3,7 @@
 #
 # Builds nasm's real command line for the host, from a nasm checkout, and
 # nStudio's side of the exchange (nstudio_side.c, around nasmlink.c and
-# asmdiag.c). Every scenario in scenarios/ is then assembled exactly as the
+# buildreport.c). Every scenario in scenarios/ is then assembled exactly as the
 # editor would assemble it, and what nStudio concludes is compared with the
 # scenario's `expect` file. Finally it checks what the two programs share:
 # the settings file must survive a round trip through nasm, and the source
@@ -49,11 +49,12 @@ sh "$nasm_dir/tests/build_host.sh" "$build" nstudio.cfg || exit 1
 
 echo "building nStudio's side..."
 cc -Wall -W -O1 -I"$root" -o "$build/nstudio_side" "$here/nstudio_side.c" \
-  "$root/nasmlink.c" "$root/asmdiag.c" "$root/asmlang.c" "$root/project.c" \
+  "$root/nasmlink.c" "$root/buildreport.c" "$root/asmlang.c" "$root/project.c" \
   "$root/optab.c" "$root/util.c" || exit 1
 cc -Wall -W -O1 -I"$root" -I"$here/host" '-DSETTINGS_FILE="nstudio.cfg"' \
   -o "$build/settings_side" "$here/settings_side.c" "$here/host_ui.c" \
-  "$root/settings.c" "$root/fileio.c" || exit 1
+  "$root/settings.c" "$root/fileio.c" "$root/nasmlink.c" "$root/optab.c" \
+  "$root/util.c" || exit 1
 
 pass=0
 fail=0
@@ -142,6 +143,17 @@ if diff -u "$cfgdir/expected" "$cfgdir/loaded" >"$cfgdir/diff"; then
 else
   echo "FAIL settings_round_trip (nStudio lost settings through nasm)"
   sed 's/^/    /' "$cfgdir/diff"
+  fail=$((fail + 1))
+fi
+
+# The ARM settings are declared by the language, but nasm reads them from the
+# same file: they must keep the names nasm knows.
+if grep -qx 'asm_extension=s' "$cfgdir/nstudio.cfg" &&
+  grep -qx 'nasm_path=/documents/tools/nasm.tns' "$cfgdir/nstudio.cfg" &&
+  grep -qx 'nasm_args=--first --second' "$cfgdir/nstudio.cfg"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL settings_shared_keys (the ARM settings are not under nasm's keys)"
   fail=$((fail + 1))
 fi
 

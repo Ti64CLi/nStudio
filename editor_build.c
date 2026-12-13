@@ -46,19 +46,19 @@ void diag_file_edited(void) {
   int kept = 0, cur_pos = -1, after_pos = -1, past = 0;
   for (int i = 0; i < g_diag.nav_count; i++) {
     int di = g_diag.nav[i];
-    AsmDiag *d = &g_diag.items[di];
+    Diag *d = &g_diag.items[di];
     if (di == cur)
       past = 1;
-    if (asmdiag_same_file(d->file, g_doc.path)) {
+    if (report_same_file(d->file, g_doc.path)) {
       if (g_diag.total > 0)
         g_diag.total--;
       continue;
     }
     for (int k = 0; k < d->include_count; k++)
-      if (asmdiag_same_file(d->include_stack[k].file, g_doc.path))
+      if (report_same_file(d->include_stack[k].file, g_doc.path))
         d->include_stack[k].line = -1;
     for (int k = 0; k < d->related_count; k++)
-      if (asmdiag_same_file(d->related[k].file, g_doc.path))
+      if (report_same_file(d->related[k].file, g_doc.path))
         d->related[k].line = -1;
     if (di == cur)
       cur_pos = kept;
@@ -80,9 +80,9 @@ void diag_file_edited(void) {
  * Build the program with its language's tool
  *
  * The tool, its command line and the name of the program it builds are the
- * language's (lang.h; for ARM, nasm's - see nasmlink.h); this is the editor's
+ * language's (lang.h; for ARM, see lang_arm.c); this is the editor's
  * half of the exchange, which is the same for any tool that writes a results
- * report (asmdiag.h).
+ * report (buildreport.h).
  * ================================================================ */
 
 /* Hand the calculator over to `path` and take the screen back afterwards.
@@ -107,15 +107,15 @@ void editor_goto_line_col(int line, int col) {
 }
 
 /* A file a diagnostic mentions, named from the open file's folder (see
-   asmdiag_relative_path). */
+   report_relative_path). */
 static void diag_file_name(const char *file, char *out, int outsz) {
-  asmdiag_relative_path(file, g_doc.path, out, outsz);
+  report_relative_path(file, g_doc.path, out, outsz);
 }
 
-static const char *diag_severity_name(const AsmDiag *d) {
-  return d->severity == ADIAG_WARNING
+static const char *diag_severity_name(const Diag *d) {
+  return d->severity == DIAG_WARNING
              ? "Warning"
-             : (d->severity == ADIAG_NOTE ? "Note" : "Error");
+             : (d->severity == DIAG_NOTE ? "Note" : "Error");
 }
 
 /* Select the diagnostic at navigation position `nav_pos` (an index into
@@ -130,7 +130,7 @@ static const char *diag_severity_name(const AsmDiag *d) {
 void diag_jump_to_nav(int nav_pos, int may_open) {
   g_diag.cur = nav_pos;
   g_diag.gap = 0;
-  const AsmDiag *d = &g_diag.items[g_diag.nav[nav_pos]];
+  const Diag *d = &g_diag.items[g_diag.nav[nav_pos]];
   const char *sev = diag_severity_name(d);
 
   /* "  [+2 rel]" when secondary locations are available in the detail popup.
@@ -139,13 +139,13 @@ void diag_jump_to_nav(int nav_pos, int may_open) {
   if (d->related_count > 0)
     snprintf(rel, sizeof(rel), "  [+%d rel]", d->related_count);
 
-  /* "1/64+" when nasm found more than were kept */
+  /* "1/64+" when the tool found more than were kept */
   const char *more = g_diag.total > g_diag.nav_count ? "+" : "";
 
   int line, col;
-  AsmDiagPlace place = asmdiag_locate(d, g_doc.path, &line, &col);
+  DiagPlace place = report_locate(d, g_doc.path, &line, &col);
 
-  if (place == ASMDIAG_AT_LINE) {
+  if (place == DIAG_AT_LINE) {
     editor_goto_line_col(line, col);
     snprintf(g_status.text, sizeof(g_status.text), " %s %d/%d%s, line %d: %s%s",
              sev, nav_pos + 1, g_diag.nav_count, more, line, d->message, rel);
@@ -158,23 +158,23 @@ void diag_jump_to_nav(int nav_pos, int may_open) {
       program_open_at(d->file, d->line, d->col)) {
     snprintf(g_status.text, sizeof(g_status.text),
              " %s %d/%d%s in %s, line %d: %s%s", sev, nav_pos + 1,
-             g_diag.nav_count, more, asmdiag_base_name(g_doc.path), d->line,
+             g_diag.nav_count, more, report_base_name(g_doc.path), d->line,
              d->message, rel);
     return;
   }
 
-  if (place == ASMDIAG_AT_INCLUDE)
+  if (place == DIAG_AT_INCLUDE)
     editor_goto_line_col(line, col);
 
   /* Elsewhere: name the file, its line when it has one, and the immediate
-     includer when nasm gave us one (include frames run outermost first, so the
-     parent is the last).  Files are named from the open file's folder, so two
-     files that share a name never read the same. */
+     includer when the tool gave us one (include frames run outermost first,
+     so the parent is the last).  Files are named from the open file's folder,
+     so two files that share a name never read the same. */
   char at[16] = "";
   if (d->line >= 1)
     snprintf(at, sizeof(at), ":%d", d->line);
   /* The status bar shows about fifty characters, so a name too long for 64
-     falls back to its base name (see asmdiag_relative_path). */
+     falls back to its base name (see report_relative_path). */
   char name[64];
   diag_file_name(d->file, name, sizeof(name));
   if (d->include_count == 0) {
@@ -185,9 +185,9 @@ void diag_jump_to_nav(int nav_pos, int may_open) {
   }
 
   /* "from line 3" when the includer is the open file itself */
-  const AsmDiagInclude *parent = &d->include_stack[d->include_count - 1];
+  const DiagInclude *parent = &d->include_stack[d->include_count - 1];
   char pname[64] = "";
-  if (!asmdiag_same_file(parent->file, g_doc.path))
+  if (!report_same_file(parent->file, g_doc.path))
     diag_file_name(parent->file, pname, sizeof(pname));
   snprintf(g_status.text, sizeof(g_status.text),
            " %s %d/%d%s in %s%s (from %s%s%d): %s%s", sev, nav_pos + 1,
@@ -195,33 +195,33 @@ void diag_jump_to_nav(int nav_pos, int may_open) {
            parent->line, d->message, rel);
 }
 
-/* After an assemble, read the diagnostics nasm left behind and retain every
+/* After a build, read the diagnostics the tool left behind and retain every
    one, wherever it is and whether or not it has a line: those that can be
    placed in the open file are jumped to, and the rest are still reported by
    diag_jump_to_nav - an error that is never mentioned is worse than one that
    cannot be pointed at.  The first entry is selected, preferring one on its
    own line in this file, then one reached through an INCLUDE here.
 
-   Returns what the diagnostics file said: 0 when nasm wrote an empty batch
-   (assembled cleanly), a positive count when it reported problems, and -1 when
-   there was no file to read - a run nasm 1.2 stopped before assembling, or an
-   nasm too old to know the option.  The rest of the file, when it is a results
-   report, goes to *rep.  asmdiag_report_outcome() weighs both against nasm's
-   exit status. */
-static int editor_load_diagnostics(AsmReport *rep) {
+   Returns what the report file said: 0 when the tool wrote an empty batch
+   (built cleanly), a positive count when it reported problems, and -1 when
+   there was no file to read - a run a version 1 tool stopped before building,
+   or a tool too old to know the option.  The rest of the file, when it is a
+   results report, goes to *rep.  report_outcome() weighs both against the
+   tool's exit status. */
+static int editor_load_diagnostics(BuildReport *rep) {
   diag_nav_reset();
 
-  g_diag.items = malloc(ASMDIAG_MAX * sizeof(*g_diag.items));
+  g_diag.items = malloc(DIAG_MAX * sizeof(*g_diag.items));
   if (!g_diag.items) {
     /* No memory to keep the batch: the report is still read for how the build
        went, so a failed one is not taken for a success, but there is nothing
        to navigate. */
-    static AsmDiag unkept;
-    return asmdiag_parse_report(LANG_REPORT_FILE, rep, &unkept, 1);
+    static Diag unkept;
+    return report_parse(LANG_REPORT_FILE, rep, &unkept, 1);
   }
 
   int n =
-      asmdiag_parse_report(LANG_REPORT_FILE, rep, g_diag.items, ASMDIAG_MAX);
+      report_parse(LANG_REPORT_FILE, rep, g_diag.items, DIAG_MAX);
   if (n <= 0) {
     diag_nav_reset();
     return n;
@@ -231,13 +231,13 @@ static int editor_load_diagnostics(AsmReport *rep) {
     g_diag.total = rep->errors + rep->warnings;
 
   int first_line = -1, first_include = -1;
-  for (int i = 0; i < g_diag.count && g_diag.nav_count < ASMDIAG_MAX; i++) {
+  for (int i = 0; i < g_diag.count && g_diag.nav_count < DIAG_MAX; i++) {
     int line, col;
-    AsmDiagPlace place =
-        asmdiag_locate(&g_diag.items[i], g_doc.path, &line, &col);
-    if (place == ASMDIAG_AT_LINE && first_line < 0)
+    DiagPlace place =
+        report_locate(&g_diag.items[i], g_doc.path, &line, &col);
+    if (place == DIAG_AT_LINE && first_line < 0)
       first_line = g_diag.nav_count;
-    else if (place == ASMDIAG_AT_INCLUDE && first_include < 0)
+    else if (place == DIAG_AT_INCLUDE && first_include < 0)
       first_include = g_diag.nav_count;
     g_diag.nav[g_diag.nav_count++] = i;
   }
@@ -276,14 +276,14 @@ void editor_diag_prev(void) {
 
 /* Can the cursor be placed on this secondary location: on a line, in the open
    file or another of the program's? */
-static int diag_related_reachable(const AsmDiagRelated *r) {
-  return r->line >= 1 && (asmdiag_same_file(r->file, g_doc.path) ||
+static int diag_related_reachable(const DiagRelated *r) {
+  return r->line >= 1 && (report_same_file(r->file, g_doc.path) ||
                           project_find_file(&g_prog.project, r->file) >= 0);
 }
 
 /*
  * Detail popup for the currently selected diagnostic: its full message, the
- * INCLUDE chain that led to it, and nasm's secondary locations ("previously
+ * INCLUDE chain that led to it, and the tool's secondary locations ("previously
  * defined here" and friends).  Related locations on a line of the program
  * are selectable and Enter goes to one, opening its file if need be; the
  * rest are shown for context only.
@@ -294,7 +294,7 @@ void editor_diag_detail(void) {
     return;
   }
 
-  const AsmDiag *d = &g_diag.items[g_diag.nav[g_diag.cur]];
+  const Diag *d = &g_diag.items[g_diag.nav[g_diag.cur]];
   const int nrel = d->related_count;
   const int ninc = d->include_count;
 
@@ -310,7 +310,7 @@ void editor_diag_detail(void) {
 
   /* Height the content wants: location, wrapped message, then the INCLUDE and
      Related sections when present (each a label plus one row per entry), and a
-     final note when nasm gave us more than the caps keep. */
+     final note when the tool gave us more than the caps keep. */
   int body_h = PAD + LINE_H + SEC_GAP + MSG_LINES * LINE_H;
   if (ninc)
     body_h += SEC_GAP + LINE_H + ninc * LINE_H;
@@ -333,7 +333,7 @@ void editor_diag_detail(void) {
   for (;;) {
     gfx_panel(WIN_X, WIN_Y, WIN_W, WIN_H, TITLE_H);
 
-    /* Title: severity, plus nasm's stable code when it tagged one. */
+    /* Title: severity, plus the tool's stable code when it tagged one. */
     char title[64];
     if (d->code[0])
       snprintf(title, sizeof(title), "%s  %s", diag_severity_name(d), d->code);
@@ -371,7 +371,7 @@ void editor_diag_detail(void) {
     ui_draw_wrapped(d->message, tx, ty, INNER_W, MSG_LINES, FG, BG);
     ty += MSG_LINES * LINE_H;
 
-    /* INCLUDE chain, outermost includer first (nasm's order). */
+    /* INCLUDE chain, outermost includer first (the tool's order). */
     if (ninc && ty + LINE_H <= body_bot) {
       ty += SEC_GAP;
       gfx_drawstr_clipped(tx, ty, "Included from:", LABEL, BG, INNER_W);
@@ -394,7 +394,7 @@ void editor_diag_detail(void) {
       gfx_drawstr_clipped(tx, ty, "Related:", LABEL, BG, INNER_W);
       ty += LINE_H;
       for (int i = 0; i < nrel && ty + LINE_H <= body_bot; i++) {
-        const AsmDiagRelated *r = &d->related[i];
+        const DiagRelated *r = &d->related[i];
         int reachable = diag_related_reachable(r);
         char rname[128], row[224];
         diag_file_name(r->file, rname, sizeof(rname));
@@ -447,13 +447,13 @@ void editor_diag_detail(void) {
     else if (a == NAV_DOWN && nrel)
       sel = (sel + 1) % nrel;
     else if (a == NAV_ENTER && nrel) {
-      const AsmDiagRelated *r = &d->related[sel];
+      const DiagRelated *r = &d->related[sel];
       while (any_key_pressed())
         msleep(20);
       if (diag_related_reachable(r) &&
           program_open_at(r->file, r->line, r->col)) {
         snprintf(g_status.text, sizeof(g_status.text), " %s, line %d: %s",
-                 asmdiag_base_name(g_doc.path), r->line, r->message);
+                 report_base_name(g_doc.path), r->line, r->message);
         return;
       }
       /* Nowhere to go: say so rather than moving the cursor somewhere
@@ -481,14 +481,14 @@ void editor_diag_detail(void) {
  * nowhere in this buffer to go - which is exactly the distinction list_pick's
  * `actionable` flags express.
  * ================================================================ */
-/* Wide enough for a full diagnostic message (AsmDiag carries up to 192 chars)
+/* Wide enough for a full diagnostic message (Diag carries up to 192 chars)
    plus the severity and the longest location prefix, so scrolling sideways
    reveals the whole text rather than running into a truncation of our own
    making.  The rows live only while the panel is open. */
 #define DIAG_ROW_LEN 344
 
-static const char *g_diag_row_ptrs[ASMDIAG_MAX];
-static char g_diag_actionable[ASMDIAG_MAX];
+static const char *g_diag_row_ptrs[DIAG_MAX];
+static char g_diag_actionable[DIAG_MAX];
 
 void editor_diag_panel(void) {
   if (g_diag.nav_count == 0) {
@@ -504,14 +504,14 @@ void editor_diag_panel(void) {
   }
 
   for (int i = 0; i < g_diag.nav_count; i++) {
-    const AsmDiag *d = &g_diag.items[g_diag.nav[i]];
-    char sev = d->severity == ADIAG_WARNING ? 'W'
-               : d->severity == ADIAG_NOTE  ? 'N'
+    const Diag *d = &g_diag.items[g_diag.nav[i]];
+    char sev = d->severity == DIAG_WARNING ? 'W'
+               : d->severity == DIAG_NOTE  ? 'N'
                                             : 'E';
     int line, col;
-    AsmDiagPlace place = asmdiag_locate(d, g_doc.path, &line, &col);
+    DiagPlace place = report_locate(d, g_doc.path, &line, &col);
 
-    if (place == ASMDIAG_AT_LINE)
+    if (place == DIAG_AT_LINE)
       snprintf(rows[i], DIAG_ROW_LEN, "%c  Ln %-5d %s", sev, d->line,
                d->message);
     else {
@@ -529,18 +529,18 @@ void editor_diag_panel(void) {
     g_diag_row_ptrs[i] = rows[i];
     /* Enter can go to its line, or to the INCLUDE that brought it in. */
     g_diag_actionable[i] =
-        (char)(place != ASMDIAG_NOWHERE ||
+        (char)(place != DIAG_NOWHERE ||
                (d->line >= 1 &&
                 project_find_file(&g_prog.project, d->file) >= 0));
   }
 
-  /* When nasm found more than we kept, say how many it found; without its
+  /* When the tool found more than we kept, say how many it found; without its
      count, a full batch means there may be more, so the count is a floor. */
   char title[48];
   if (g_diag.total > g_diag.nav_count)
     snprintf(title, sizeof(title), "Diagnostics  (%d of %d)", g_diag.nav_count,
              g_diag.total);
-  else if (g_diag.count >= ASMDIAG_MAX)
+  else if (g_diag.count >= DIAG_MAX)
     snprintf(title, sizeof(title), "Diagnostics  (%d+)", g_diag.nav_count);
   else
     snprintf(title, sizeof(title), "Diagnostics  (%d)", g_diag.nav_count);
@@ -568,19 +568,19 @@ static const char *lower_first(const char *word, char *buf, int bufsz) {
 /* Say what a build that did not succeed came to.  Errors with diagnostics
    were already jumped to by editor_load_diagnostics; every other outcome has
    nothing to jump to, so it is explained instead of passing in silence. */
-static void editor_report_build(const LangBuild *b, AsmBuildOutcome outcome,
+static void editor_report_build(const LangBuild *b, BuildOutcome outcome,
                                 int status) {
   char first[96], word[32];
 
   switch (outcome) {
-  case ASMBUILD_NOT_STARTED: {
+  case BUILD_NOT_STARTED: {
     snprintf(first, sizeof(first), "%s could not be started.", b->tool);
     const char *body[] = {first, "Check the path in Settings > Preferences,",
                           "or free some memory."};
     gfx_window_alert(b->verb, body, 3, "OK");
     break;
   }
-  case ASMBUILD_NO_REPORT: {
+  case BUILD_NO_REPORT: {
     snprintf(first, sizeof(first), "%s could not write its report to",
              b->tool);
     const char *body[] = {first, LANG_REPORT_FILE,
@@ -588,7 +588,7 @@ static void editor_report_build(const LangBuild *b, AsmBuildOutcome outcome,
     gfx_window_alert(b->verb, body, 3, "OK");
     break;
   }
-  case ASMBUILD_REFUSED: {
+  case BUILD_REFUSED: {
     snprintf(first, sizeof(first), "%s will not build this file: its",
              b->tool);
     const char *body[] = {first, "program would replace the source.",
@@ -596,29 +596,29 @@ static void editor_report_build(const LangBuild *b, AsmBuildOutcome outcome,
     gfx_window_alert(b->verb, body, 3, "OK");
     break;
   }
-  case ASMBUILD_DECLINED: /* Ndless has already said why */
+  case BUILD_DECLINED: /* Ndless has already said why */
     snprintf(g_status.text, sizeof(g_status.text), " %s did not run", b->tool);
     break;
-  case ASMBUILD_NOT_RUN: /* cancelled in the tool, or it refused and said so */
+  case BUILD_NOT_RUN: /* cancelled in the tool, or it refused and said so */
     snprintf(g_status.text, sizeof(g_status.text), " Nothing was %s",
              lower_first(b->done, word, sizeof(word)));
     break;
-  case ASMBUILD_FAILED:
+  case BUILD_FAILED:
     snprintf(g_status.text, sizeof(g_status.text),
              " %s failed (%s status %d), no details", b->noun, b->tool,
              status);
     break;
-  case ASMBUILD_UNKNOWN:
+  case BUILD_UNKNOWN:
     snprintf(g_status.text, sizeof(g_status.text), " No report from %s%s",
              b->tool, b->no_report_note ? b->no_report_note : "");
     break;
-  case ASMBUILD_ERRORS:
+  case BUILD_ERRORS:
     /* jumped to already - unless there was no memory to keep them */
     if (g_diag.nav_count == 0)
       snprintf(g_status.text, sizeof(g_status.text),
                " %s failed; not enough memory to list its errors", b->noun);
     break;
-  case ASMBUILD_OK:
+  case BUILD_OK:
     break;
   }
 }
@@ -729,7 +729,7 @@ void editor_build(void) {
 
   /* The tool leaves the screen alone, so this stays up while it works. */
   snprintf(g_status.text, sizeof(g_status.text), " %s %s...", b->doing,
-           asmdiag_base_name(target));
+           report_base_name(target));
   render_all();
 
   int status = nl_exec(b->tool_path(), argc, argv);
@@ -743,14 +743,14 @@ void editor_build(void) {
 
   /* Read the tool's report and jump to the first error in this file.
      Static: this frame's size is stack the tool does not get. */
-  static AsmReport rep;
+  static BuildReport rep;
   int ndiag = editor_load_diagnostics(&rep);
 
-  AsmBuildOutcome outcome = asmdiag_report_outcome(status, &rep, ndiag);
-  if (outcome != ASMBUILD_OK) {
+  BuildOutcome outcome = report_outcome(status, &rep, ndiag);
+  if (outcome != BUILD_OK) {
     /* The list first, as a summary of what failed, before working through
        it.  A tool without results reports has just shown its own. */
-    if (outcome == ASMBUILD_ERRORS && rep.version >= 2 &&
+    if (outcome == BUILD_ERRORS && rep.version >= 2 &&
         g_settings.error_list)
       editor_diag_panel();
     editor_report_build(b, outcome, status);
@@ -784,11 +784,11 @@ void editor_build(void) {
       if (!strcmp(rep.format, b->formats[i].id))
         fmt_name = b->formats[i].name;
     snprintf(line1, sizeof(line1), "%s %s", b->done,
-             asmdiag_base_name(outpath));
+             report_base_name(outpath));
     snprintf(line2, sizeof(line2), "(%s, %d bytes)", fmt_name, rep.code_size);
   } else {
     snprintf(line1, sizeof(line1), "%s succeeded.", b->noun);
-    snprintf(line2, sizeof(line2), "Output: %s", asmdiag_base_name(outpath));
+    snprintf(line2, sizeof(line2), "Output: %s", report_base_name(outpath));
   }
   if (gfx_window_confirm2(b->verb, body, 3, "Run", "Close") == 0)
     editor_run_program(outpath);
@@ -819,7 +819,7 @@ void editor_run_build(void) {
   struct stat ost;
   if (stat(outpath, &ost) != 0) {
     char line[288], hint[64];
-    snprintf(line, sizeof(line), "No %s found.", asmdiag_base_name(outpath));
+    snprintf(line, sizeof(line), "No %s found.", report_base_name(outpath));
     snprintf(hint, sizeof(hint), "%s with Ctrl+B first.", b->verb);
     const char *body[] = {line, hint};
     gfx_window_alert("Run", body, 2, "OK");
@@ -847,7 +847,7 @@ void editor_run_build(void) {
   if (stale) {
     char line[288];
     snprintf(line, sizeof(line), "%s is older than the source.",
-             asmdiag_base_name(outpath));
+             report_base_name(outpath));
     const char *body[] = {line, "Run it anyway, without rebuilding?"};
     if (gfx_window_confirm2("Run", body, 2, "Run Anyway", "Cancel") != 0)
       return;

@@ -14,8 +14,8 @@
  * The editor knows no language.  What depends on one - colouring, labels and
  * includes, the reference windows, building - it asks of the language of the
  * program being edited (lang.h), and a file no language claims is edited as
- * plain text, without any of that.  ARM assembly as nasm reads it is the one
- * language so far (lang_arm.c).
+ * plain text, without any of that.  ARM assembly is the one language so far
+ * (lang_arm.c).
  *
  * The editor is split into parts by what they do, sharing the state and the
  * functions declared in editor_int.h, which lists them.  This one turns keys
@@ -354,8 +354,9 @@ int editor_open(const char *path) {
   jump_stack_clear(); /* the trail belonged to the previous file */
 
   /* The file opened is the program: read what it includes, as the language
-     that claims it does. */
+     that claims it does.  A language chosen in an earlier session is not. */
   project_close(&g_prog.project);
+  g_prog.chosen = 0;
   program_follow();
 
   render_all();

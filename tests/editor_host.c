@@ -42,6 +42,7 @@
 
 #include "editor.h"
 #include "gfx.h"
+#include "lang.h"
 #include "settings.h"
 
 /* ---------------------------------------------------------------- */
@@ -409,6 +410,7 @@ int main(int argc, char **argv) {
   }
   parse_script(argv[1]);
 
+  lang_declare_settings();
   settings_load();
   gfx_init();
 

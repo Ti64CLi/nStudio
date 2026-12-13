@@ -23,7 +23,7 @@
 #ifndef EDITOR_INT_H_INCLUDED
 #define EDITOR_INT_H_INCLUDED
 
-#include "asmdiag.h"
+#include "buildreport.h"
 #include "gapbuf.h"
 #include "gfx.h"
 #include "lang.h"
@@ -80,9 +80,12 @@ typedef struct {
 typedef struct {
   Project project;
   /* The language the program is written in, which its root's name decides
-     (lang.h): every file it includes is read as that language too.  Plain
-     text when no language claims the root.  Never NULL. */
+     (lang.h) unless the user chose it (Open As): every file it includes is
+     read as that language too.  Plain text when no language claims the
+     root.  Never NULL. */
   const Language *lang;
+  int chosen; /* the user chose the language; it lasts as long as the
+                 program does */
   /* The root of the last successful build, and whether a file of that
      program has been edited since, i.e. the built program no longer matches
      the source.  The calculator's filesystem does not report a usable
@@ -108,9 +111,9 @@ typedef struct {
    The batch is 150 KB, so it is allocated only from a build that reported
    something until the next reset: items is NULL whenever count is 0. */
 typedef struct {
-  AsmDiag *items;
+  Diag *items;
   int count;
-  int nav[ASMDIAG_MAX];
+  int nav[DIAG_MAX];
   int nav_count;
   int cur;
   /* Set when the current diagnostic was dropped: cur is then the one before
@@ -304,6 +307,7 @@ GbLoadResult load_file(const char *path, GapBuf *g, int *crlf, int *binary);
 int program_follow(void);
 void load_failed_alert(const char *path);
 void editor_open_file(void);
+void editor_open_as(void);
 int editor_save_as(void);
 int editor_do_save(void);
 int program_open_at(const char *path, int line, int col);

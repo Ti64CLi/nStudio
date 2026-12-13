@@ -18,13 +18,14 @@
 #include <stddef.h>
 
 #include "project.h"
+#include "settings.h"
 
 /* What a character of a line is, for colouring: one per character.  The
    colours themselves are the theme's (Preferences). */
 typedef enum {
   LANG_TEXT,      /* nothing in particular; brackets are coloured by depth */
   LANG_KEYWORD,   /* an instruction or statement word */
-  LANG_REGISTER,  /* a register, or another name built into the language */
+  LANG_BUILTIN,   /* a register, or another name built into the language */
   LANG_NUMBER,
   LANG_LABEL,     /* the name a line defines */
   LANG_COMMENT,
@@ -46,7 +47,7 @@ typedef struct {
 } LangFormat;
 
 /* Where the build tool is told to write its results report, for nStudio to
-   read back (see asmdiag.h for the contract).  Lives in the shared Ndless
+   read back (see buildreport.h for the contract).  Lives in the shared Ndless
    config directory, which already holds nstudio.cfg. */
 #ifndef LANG_REPORT_FILE /* overridable, so the host tests use a scratch file */
 #define LANG_REPORT_FILE "/documents/ndless/nstudio_diag.json"
@@ -58,7 +59,7 @@ typedef struct {
   /* The command's name in its four forms, for menus and messages:
      "Assemble", "Assembling", "Assembled", "Assembly". */
   const char *verb, *doing, *done, *noun;
-  const char *tool; /* the tool's name, e.g. "nasm" */
+  const char *tool; /* the tool's name, as messages show it */
 
   /* Where the user says the tool is; "" when they have not said. */
   const char *(*tool_path)(void);
@@ -103,6 +104,18 @@ typedef struct Language {
   /* Is the file at `path` written in this language, going by its name? */
   int (*claims)(const char *path);
 
+  /* The extension to give a file saved under a name without one, e.g. "c"
+     for "prog.c.tns"; NULL or "" for none, which gives just ".tns". */
+  const char *(*extension)(void);
+
+  /* What a word is made of besides letters and digits, e.g. "_": for moving
+     by words, and for the word under the cursor.  NULL for "_". */
+  const char *word_chars;
+
+  /* Its own settings, shown in Preferences under its name (settings.h). */
+  const SettingDef *settings;
+  int nsettings;
+
   /* Colouring.  classify() fills roles[0..len) with the LangRole of each
      character of `line`.  hint() writes a short note to show after the line
      (the name of the syscall it makes, say) and returns its length, 0 for
@@ -144,6 +157,20 @@ const Language *lang_for_path(const char *path);
 
 /* The language of a buffer that has no name yet. */
 const Language *lang_default(void);
+
+/* Every language, plain text last: for choosing one by hand. */
+int lang_count(void);
+const Language *lang_at(int i);
+
+/* Is a file of this name written in a language nStudio knows? */
+int lang_is_source(const char *path);
+
+/* Is `c` part of a word in `lang` (lang->word_chars)? */
+int lang_is_word_char(const Language *lang, char c);
+
+/* Declare every language's settings (settings_declare), once at startup,
+   before the settings are loaded. */
+void lang_declare_settings(void);
 
 /* `lang`'s reading of a program's files for the project index: its own, or
    one that finds nothing in them when it has none. */

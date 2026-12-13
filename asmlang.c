@@ -176,7 +176,7 @@ void asmlang_classify(const char *line, int len, unsigned char *roles) {
 
       unsigned char role = LANG_TEXT;
       if (syn_is_reg(line + start, wlen))
-        role = LANG_REGISTER;
+        role = LANG_BUILTIN;
       else if (syn_is_mnem(line + start, wlen) ||
                syn_is_shift(line + start, wlen))
         role = LANG_KEYWORD;

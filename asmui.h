@@ -4,8 +4,8 @@
  * and their detail popups.
  *
  * They belong to the ARM language (lang_arm.c), which is the only caller; the
- * editor reaches them through it (lang.h).  They are drawn in editor_ui.c,
- * beside the editor's own dialogs, with which they share their look.
+ * editor reaches them through it (lang.h).  They are drawn in asmui.c, and
+ * share their look with the editor's own dialogs (editor_ui.h).
  */
 #ifndef ASMUI_H_INCLUDED
 #define ASMUI_H_INCLUDED

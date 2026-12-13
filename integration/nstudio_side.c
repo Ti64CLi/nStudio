@@ -1,6 +1,6 @@
 /*
  * nStudio's side of an assemble, on the build machine: the code the editor
- * runs (nasmlink.c, asmdiag.c) around a real nasm - nasm_cli, nasm's own main().
+ * runs (nasmlink.c, buildreport.c) around a real nasm - nasm_cli, nasm's own main().
  *
  *   nstudio_side <nasm> <source> <user args> <diagnostics file> <format>
  *                [<open file>]
@@ -39,7 +39,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "asmdiag.h"
+#include "buildreport.h"
 #include "asmlang.h"
 #include "nasmlink.h"
 #include "project.h"
@@ -64,7 +64,7 @@ static void put_path(const char *s) {
    return its exit status - or Ndless's 0xDEAD when it cannot be run at all. */
 static int host_nl_exec(const char *prog, int argc, char **argv) {
   if (access(prog, X_OK) != 0)
-    return ASMDIAG_NL_CANNOT_RUN;
+    return REPORT_NL_CANNOT_RUN;
 
   char *full[NASMLINK_MAX_ARGS + 2];
   full[0] = (char *)prog;
@@ -75,7 +75,7 @@ static int host_nl_exec(const char *prog, int argc, char **argv) {
   fflush(stdout);
   pid_t pid = fork();
   if (pid < 0)
-    return ASMDIAG_NL_CANNOT_RUN;
+    return REPORT_NL_CANNOT_RUN;
   if (pid == 0) {
     dup2(2, 1); /* nasm's own output must not mix into the report */
     execv(prog, full);
@@ -84,7 +84,7 @@ static int host_nl_exec(const char *prog, int argc, char **argv) {
 
   int st;
   if (waitpid(pid, &st, 0) < 0)
-    return ASMDIAG_NL_CANNOT_RUN;
+    return REPORT_NL_CANNOT_RUN;
   if (WIFSIGNALED(st)) {
     printf("nasm crashed (signal %d)\n", WTERMSIG(st));
     exit(1);
@@ -113,15 +113,15 @@ static int read_line(const char *path, int n, char *out, size_t outsz) {
   return found;
 }
 
-static const char *outcome_name(AsmBuildOutcome o) {
+static const char *outcome_name(BuildOutcome o) {
   static const char *const names[] = {
       "OK",          "ERRORS",   "FAILED",  "NOT_RUN", "NO_REPORT",
       "NOT_STARTED", "DECLINED", "UNKNOWN", "REFUSED"};
   return names[o];
 }
 
-static const char *severity_name(AsmDiagSeverity s) {
-  return s == ADIAG_WARNING ? "warning" : s == ADIAG_NOTE ? "note" : "error";
+static const char *severity_name(DiagSeverity s) {
+  return s == DIAG_WARNING ? "warning" : s == DIAG_NOTE ? "note" : "error";
 }
 
 /* The container nasm wrote, from the program's first bytes. */
@@ -139,21 +139,21 @@ static const char *container(const char *path) {
   return "unknown";
 }
 
-static const char *run_status_name(AsmRunStatus s) {
+static const char *run_status_name(RunStatus s) {
   static const char *const names[] = {"unknown", "assembled", "errors",
                                       "refused", "cancelled"};
   return names[s];
 }
 
 /* What the diagnostics file said beyond the diagnostics. */
-static void print_report(const AsmReport *rep) {
+static void print_report(const BuildReport *rep) {
   if (rep->version == 0) {
     printf("report: none\n");
   } else if (rep->version == 1) {
     printf("report: bare list\n");
   } else {
     printf("report: %s", run_status_name(rep->status));
-    if (rep->status == ASMRUN_ASSEMBLED)
+    if (rep->status == RUN_BUILT)
       printf(" (%s, %d bytes)", rep->format, rep->code_size);
     else if (rep->format[0])
       printf(" (%s)", rep->format);
@@ -175,8 +175,8 @@ static void make_legacy(NasmInvocation *inv) {
 
 /* For a diagnostic reached through an INCLUDE: does the editor's reading of
    the innermost INCLUDE line lead to the file nasm reported? */
-static void check_include(const AsmDiag *d) {
-  const AsmDiagInclude *fr = &d->include_stack[d->include_count - 1];
+static void check_include(const Diag *d) {
+  const DiagInclude *fr = &d->include_stack[d->include_count - 1];
   char line[1024], operand[256], resolved[1024];
 
   printf("    via ");
@@ -196,7 +196,7 @@ static void check_include(const AsmDiag *d) {
     printf("NOT RESOLVED\n");
     return;
   }
-  if (asmdiag_same_file(resolved, d->file)) {
+  if (report_same_file(resolved, d->file)) {
     printf("same file\n");
   } else {
     printf("DIFFERENT FILE (");
@@ -268,10 +268,10 @@ int main(int argc, char **argv) {
   remove(diag);
   int status = host_nl_exec(nasm, inv.argc, inv.argv);
 
-  static AsmDiag diags[ASMDIAG_MAX];
-  AsmReport rep;
-  int ndiag = asmdiag_parse_report(diag, &rep, diags, ASMDIAG_MAX);
-  AsmBuildOutcome outcome = asmdiag_report_outcome(status, &rep, ndiag);
+  static Diag diags[DIAG_MAX];
+  BuildReport rep;
+  int ndiag = report_parse(diag, &rep, diags, DIAG_MAX);
+  BuildOutcome outcome = report_outcome(status, &rep, ndiag);
   printf("status %d: %s\n", status, outcome_name(outcome));
   print_report(&rep);
 
@@ -302,13 +302,13 @@ int main(int argc, char **argv) {
     else
       printf(" (not written)");
     printf(", Run %s\n",
-           outcome == ASMBUILD_OK && written ? "offered" : "not offered");
+           outcome == BUILD_OK && written ? "offered" : "not offered");
   }
 
   /* Each diagnostic, and where the editor would put the cursor for it.  The
      first few are enough to see where they go. */
   for (int i = 0; i < ndiag && i < 5; i++) {
-    const AsmDiag *d = &diags[i];
+    const Diag *d = &diags[i];
     printf("%s %s ", severity_name(d->severity), d->code);
     put_path(d->file);
     if (d->line >= 1)
@@ -317,11 +317,11 @@ int main(int argc, char **argv) {
       printf(":%d", d->col);
 
     int line, col;
-    switch (asmdiag_locate(d, open, &line, &col)) {
-    case ASMDIAG_AT_LINE:
+    switch (report_locate(d, open, &line, &col)) {
+    case DIAG_AT_LINE:
       printf(" -> line %d\n", line);
       break;
-    case ASMDIAG_AT_INCLUDE:
+    case DIAG_AT_INCLUDE:
       printf(" -> include %d\n", line);
       break;
     default:
@@ -342,8 +342,8 @@ int main(int argc, char **argv) {
         put_path(d->related[k].file);
         printf(":%d %s", d->related[k].line,
                indexed_at(&prog, d->related[k].file, d->related[k].line)
-                   ? "yes"
-                   : "NO");
+               ? "yes"
+               : "NO");
       }
       putchar('\n');
     }

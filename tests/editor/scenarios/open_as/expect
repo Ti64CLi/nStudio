@@ -1,0 +1,5 @@
+# a plain file read as ARM by hand gets the ARM menus, and keeps them when
+# Preferences are closed, though its name is not an ARM one
+has Plain text  (current)
+has Reading as ARM assembly
+final Assemble

@@ -14,7 +14,7 @@ else
 	GCCFLAGS += -O0 -g
 endif
 
-SRCS = nstudio.c gfx.c gfx_widget.c editor.c editor_view.c editor_edit.c editor_search.c editor_files.c editor_build.c editor_menu.c editor_ui.c settings.c gapbuf.c syntax.c asmdb.c browser.c optab.c util.c asmdiag.c fileio.c textdiff.c undo.c nasmlink.c asmlang.c project.c lang.c lang_arm.c
+SRCS = nstudio.c gfx.c gfx_widget.c editor.c editor_view.c editor_edit.c editor_search.c editor_files.c editor_build.c editor_menu.c editor_ui.c asmui.c settings.c gapbuf.c syntax.c asmdb.c browser.c optab.c util.c buildreport.c fileio.c textdiff.c undo.c nasmlink.c asmlang.c project.c lang.c lang_arm.c
 OBJS = $(SRCS:.c=.o)
 DEPS = $(OBJS:.o=.d)
 EXE = nstudio
@@ -44,7 +44,7 @@ $(EXE).tns: $(EXE).elf
 HOSTCC ?= cc
 HOSTCFLAGS = -Wall -W -O0 -g -I.
 TEST_BIN = tests/run_tests
-TEST_MODULES = util.c optab.c gapbuf.c asmdiag.c asmdb.c fileio.c textdiff.c undo.c nasmlink.c asmlang.c project.c
+TEST_MODULES = util.c optab.c gapbuf.c buildreport.c asmdb.c fileio.c textdiff.c undo.c nasmlink.c asmlang.c project.c
 
 # The editor itself, with its dialogs and drawing code, built for the host
 # and played from key scripts (tests/editor/).  tests/host/ stands in for
@@ -52,8 +52,8 @@ TEST_MODULES = util.c optab.c gapbuf.c asmdiag.c asmdb.c fileio.c textdiff.c und
 # and the config and report files are kept in each scenario's scratch folder.
 EDITOR_HOST = tests/build/editor_host
 EDITOR_HOST_SRCS = tests/editor_host.c editor.c editor_view.c editor_edit.c \
-  editor_search.c editor_files.c editor_build.c editor_menu.c editor_ui.c gfx.c gfx_widget.c browser.c \
-  settings.c syntax.c lang.c lang_arm.c $(TEST_MODULES)
+  editor_search.c editor_files.c editor_build.c editor_menu.c editor_ui.c \
+  asmui.c gfx.c gfx_widget.c browser.c settings.c syntax.c lang.c lang_arm.c $(TEST_MODULES)
 
 $(EDITOR_HOST): $(EDITOR_HOST_SRCS) $(wildcard *.h) $(wildcard tests/host/*.h)
 	mkdir -p tests/build
@@ -76,7 +76,7 @@ $(TEST_BIN): tests/run_tests.c $(TEST_MODULES)
 
 # ----------------------------------------------------------------------
 # Integration test: nStudio's side of the exchange with nasm (nasmlink.c,
-# asmdiag.c and the settings code) against nasm's real command line, built
+# buildreport.c and the settings code) against nasm's real command line, built
 # for the host from its sources.  nasm is a separate repository: NASM_DIR
 # points at a checkout of it.
 # ----------------------------------------------------------------------

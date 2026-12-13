@@ -5,7 +5,6 @@
  * reference window returns.  Part of the editor (editor_int.h).
  */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,7 +79,7 @@ int editor_confirm_rw(void) {
    is never NULL.  line_dyn is retained across lines and files as a cache -
    it is only ever allocated when a genuinely long line is encountered. */
 #define LINE_SCRATCH_STATIC 1024
-#define LINE_SCRATCH_MAX 65536 /* safety bound, far beyond any real asm line */
+#define LINE_SCRATCH_MAX 65536 /* safety bound, far beyond any real line */
 
 static char line_static[LINE_SCRATCH_STATIC];
 static char *line_dyn = NULL;
@@ -304,7 +303,7 @@ static int undo_mark(void) {
   int len = gb_len(&g_doc.buf);
   if (!last_reserve(len))
     return 0;
-  /* The gap buffer is two contiguous runs; copy them rather than byte by byte. */
+  /* The gap buffer is two contiguous runs: copy them, not byte by byte. */
   memcpy(g_last, g_doc.buf.buf, (size_t)g_doc.buf.gap_lo);
   int after = g_doc.buf.size - g_doc.buf.gap_hi;
   memcpy(g_last + g_doc.buf.gap_lo, g_doc.buf.buf + g_doc.buf.gap_hi,
@@ -548,7 +547,7 @@ static void insert_pair(char open, char close) {
 }
 
 void do_insert_char(char c) {
-  int wordy = (isalnum((unsigned char)c) || c == '_');
+  int wordy = lang_is_word_char(g_prog.lang, c);
   undo_checkpoint(UK_INSERT);
   if (sel_active_flag())
     sel_delete_region();
@@ -889,7 +888,8 @@ void do_pgdn(void) {
   cursor_sync_rowcol();
 }
 
-#define IS_WORD(c) (isalnum((unsigned char)(c)) || (c) == '_')
+/* A word is what the language says it is made of. */
+#define IS_WORD(c) lang_is_word_char(g_prog.lang, (c))
 #define IS_HSPACE(c) ((c) == ' ' || (c) == '\t')
 
 void do_word_left(void) {

@@ -1,0 +1,6 @@
+# an untitled buffer read as plain text is saved under a plain name: the
+# language gives the extension
+has ARM assembly  (current)
+has Reading as Plain text
+exists new.tns
+absent new.asm.tns

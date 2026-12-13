@@ -1,0 +1,6 @@
+menu right 3*down enter snap   # File > Open As
+down enter snap
+"x" ctrl+s snap
+tab snap
+"new" enter snap
+esc
