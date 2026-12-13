@@ -14,7 +14,7 @@ else
 	GCCFLAGS += -O0 -g
 endif
 
-SRCS = nstudio.c gfx.c editor.c editor_ui.c settings.c gapbuf.c syntax.c asmdb.c browser.c optab.c util.c asmdiag.c fileio.c textdiff.c undo.c nasmlink.c asmlang.c project.c lang.c lang_arm.c
+SRCS = nstudio.c gfx.c gfx_widget.c editor.c editor_view.c editor_edit.c editor_search.c editor_files.c editor_build.c editor_menu.c editor_ui.c settings.c gapbuf.c syntax.c asmdb.c browser.c optab.c util.c asmdiag.c fileio.c textdiff.c undo.c nasmlink.c asmlang.c project.c lang.c lang_arm.c
 OBJS = $(SRCS:.c=.o)
 DEPS = $(OBJS:.o=.d)
 EXE = nstudio
@@ -51,7 +51,8 @@ TEST_MODULES = util.c optab.c gapbuf.c asmdiag.c asmdb.c fileio.c textdiff.c und
 # Ndless's headers; GFX_HOST_TEXT lets the harness read the screen as text,
 # and the config and report files are kept in each scenario's scratch folder.
 EDITOR_HOST = tests/build/editor_host
-EDITOR_HOST_SRCS = tests/editor_host.c editor.c editor_ui.c gfx.c browser.c \
+EDITOR_HOST_SRCS = tests/editor_host.c editor.c editor_view.c editor_edit.c \
+  editor_search.c editor_files.c editor_build.c editor_menu.c editor_ui.c gfx.c gfx_widget.c browser.c \
   settings.c syntax.c lang.c lang_arm.c $(TEST_MODULES)
 
 $(EDITOR_HOST): $(EDITOR_HOST_SRCS) $(wildcard *.h) $(wildcard tests/host/*.h)
